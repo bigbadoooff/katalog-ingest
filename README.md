@@ -37,13 +37,13 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 | 3. Zusammenfassung (nur Dokumente) | `worker_zusammenfassung.py` | gemma3 |
 | 4. Feste Felder wie Art, Absender, Betrag, Nummern, Fristen | `worker_felder.py` | gemma3 |
 | 5. Tags einordnen (Person, Vorgang oder Kategorie) | `worker_tags.py` | gemma3 |
-| 5b. Personen-Tags mit Immich-Personen abgleichen (nur Vorschl?ge) | `worker_personen.py` | gemma3 |
-| 5c. Immich-Personen ohne Kontakt abgleichen (nur Vorschl?ge) | `worker_kontakte.py` | qwen2.5:14b |
+| 5b. Personen-Tags mit Immich-Personen abgleichen (nur Vorschläge) | `worker_personen.py` | gemma3 |
+| 5c. Immich-Personen ohne Kontakt abgleichen (nur Vorschläge) | `worker_kontakte.py` | qwen2.5:14b |
 | 6. Verknüpfen | `verknuepfe.py` | – |
 | 7. Abgleich mit Immich (nur Vorschläge) | `sync_geburtstage.py` (Kontakt → Immich), `sync_fotos.py` (Immich → Kontakt) | – |
 | 8. Vorschläge prüfen | `vorschlaege.py`, `vorschlaege.py ja 3 5`, `vorschlaege.py nein 4` | – |
 
-Fragen stellen geht mit `frage.py <Frage>`. Das Modell lässt sich mit `FRAGE_MODELL=…` wählen. Für eine reine Ähnlichkeitssuche gibt es `suche.py <Text>`.
+Fragen stellen geht mit `frage.py <Frage>`. Das Modell lässt sich mit `FRAGE_MODELL=…` wählen. Zuerst zerlegt das Modell die Frage in Suchbegriffe, Personen, Zeitraum (Jahre, Monate, von/bis) und ob nach dem Neuesten gefragt ist. Danach laufen eine Ähnlichkeitssuche (bge-m3) und eine Volltextsuche (Postgres, deutsch) über die Abschnitte, deren Ränge per Reciprocal Rank Fusion zusammengeführt werden. `--debug` zeigt den Plan und die Trefferliste. Für eine reine Ähnlichkeitssuche gibt es `suche.py <Text>`.
 
 `immich_featured_face.py` wählt für jede Person das schärfste Gesichtsfoto als Vorschaubild. Ohne `--apply` macht es nur einen Trockenlauf. Am besten läuft es vor `sync_fotos.py`.
 
@@ -53,7 +53,7 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 `docker exec -i katalog-db psql -U katalog -d katalog < schema.sql`
 
 - `eintrag`: Dokumente, Kontakte, Immich-Personen, Fototage (ein Eintrag je Tag mit Orten, Personen und Bildbeschreibungen) und Knoten (Absender, Personen, Vorgänge) mit `zusammenfassung`, `felder` (jsonb) und `embedding`
-- `abschnitt`: Textstücke mit Embedding für `frage.py`
+- `abschnitt`: Textstücke mit Embedding und Volltextindex (`tsv`, berechnet, deutsch) für `frage.py`
 - `beziehung`: Verknüpfungen (von, betrifft, gehoert_zu, aehnlich, ist, erwaehnt, zeigt = Fototag → Person, selber_tag = Dokument → Fototag am Dokumentdatum). `ableitung = true` heißt berechnet, `false` heißt vom Architekten bestätigt.
 - `vorschlag`: offene, übernommene und verworfene Vorschläge
 - `tag_klasse`: die Einordnung der Tags durch das Modell. Mit `quelle = 'manuell'` lässt sich eine Einordnung von Hand festlegen, die das Modell nie überschreibt.

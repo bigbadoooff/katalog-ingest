@@ -3,8 +3,8 @@
 --
 
 
--- Dumped from database version 17.11 (Debian 17.11-1.pgdg12+2)
--- Dumped by pg_dump version 17.11 (Debian 17.11-1.pgdg12+2)
+-- Dumped from database version 17.12 (Debian 17.12-1.pgdg12+1)
+-- Dumped by pg_dump version 17.12 (Debian 17.12-1.pgdg12+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -45,7 +45,8 @@ CREATE TABLE public.abschnitt (
     eintrag_id bigint NOT NULL,
     nr integer NOT NULL,
     text text NOT NULL,
-    embedding public.vector(1024)
+    embedding public.vector(1024),
+    tsv tsvector GENERATED ALWAYS AS (to_tsvector('german'::regconfig, text)) STORED
 );
 
 
@@ -292,6 +293,13 @@ ALTER TABLE ONLY public.vorschlag
 --
 
 CREATE INDEX abschnitt_embedding_idx ON public.abschnitt USING hnsw (embedding public.vector_cosine_ops);
+
+
+--
+-- Name: abschnitt_tsv_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX abschnitt_tsv_idx ON public.abschnitt USING gin (tsv);
 
 
 --
