@@ -35,7 +35,7 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 | 1. Einlesen | `ingest_paperless.py`, `ingest_radicale.py`, `ingest_immich.py` (Personen und Fototage der letzten 10 Jahre) | – |
 | 2. Abschnitte und Embeddings | `worker_abschnitte.py` | bge-m3 |
 | 3. Zusammenfassung (nur Dokumente) | `worker_zusammenfassung.py` | gemma3 |
-| 4. Feste Felder wie Art, Absender, Betrag, Nummern, Fristen | `worker_felder.py` | gemma3 |
+| 4. Feste Felder wie Art, Absender, Betrag, Nummern, Fristen (im Nachtlauf ohne Dokumente mit Tag `Neu`) | `worker_felder.py --ohne-tag Neu` | gemma3 |
 | 5. Tags einordnen (Person, Vorgang oder Kategorie) | `worker_tags.py` | gemma3 |
 | 5b. Personen-Tags mit Immich-Personen abgleichen (nur Vorschläge) | `worker_personen.py` | gemma3 |
 | 5c. Immich-Personen ohne Kontakt abgleichen (nur Vorschläge) | `worker_kontakte.py` | qwen2.5:14b |

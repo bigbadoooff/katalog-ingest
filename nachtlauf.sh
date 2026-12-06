@@ -25,7 +25,12 @@ if [ "${1:-}" = "--im-container" ]; then
     fehler=""
     for s in $SCHRITTE; do
         echo "=== $(date +%H:%M:%S) $s"
-        python -u "$s.py" || fehler="$fehler $s"
+        case "$s" in
+            # Dokumente mit Tag "Neu" sind in Paperless noch nicht fertig bearbeitet
+            worker_felder) extra="--ohne-tag Neu" ;;
+            *) extra="" ;;
+        esac
+        python -u "$s.py" $extra || fehler="$fehler $s"
     done
     echo "=== $(date +%H:%M:%S) offene Vorschläge"
     python -u vorschlaege.py
