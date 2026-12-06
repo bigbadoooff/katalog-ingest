@@ -4,6 +4,8 @@ from psycopg.types.json import Jsonb
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 MODELL = "gemma3:12b"
 MAX_TEXT = 6000
+MAX_KUERZEN = 2          # bei zu langem Prompt so oft den Text halbieren
+MAX_FEHLER_FOLGE = 3     # so viele Fehler hintereinander: eher Ollama gestört als die Einträge
 ARTEN = ["Rechnung", "Bescheid", "Vertrag", "Brief", "Mitteilung", "Anleitung", "Sonstiges"]
 
 DATUM = {"type": ["string", "null"], "description": "JJJJ-MM-TT"}
@@ -68,10 +70,10 @@ def bereinige(f):
         f["betrag"] = None
     return f
 
-def extrahiere(titel, tags, text):
+def extrahiere(titel, tags, text, laenge=MAX_TEXT):
     text = " ".join((text or "").split())
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT - 1000] + " [...] " + text[-1000:]
+    if len(text) > laenge:
+        text = text[:laenge - laenge // 6] + " [...] " + text[-(laenge // 6):]
     absender = next((t[4:] for t in tags or [] if t.startswith("von:")), None)
     prompt = (
         "Lies das folgende private Dokument und fülle die Felder aus. Regeln:\n"
@@ -107,7 +109,21 @@ except requests.RequestException:
     print("Ollama nicht erreichbar, PC vermutlich aus. Abbruch ohne Änderung.")
     sys.exit(0)
 
-gesamt, letzte = 0, 0
+def zu_lang(e):
+    return e.response is not None and e.response.status_code == 400 and "context length" in e.response.text
+
+def mit_kuerzen(titel, tags, text):
+    laenge = MAX_TEXT
+    for versuch in range(MAX_KUERZEN + 1):
+        try:
+            return extrahiere(titel, tags, text, laenge)
+        except requests.HTTPError as e:
+            if not zu_lang(e) or versuch == MAX_KUERZEN:
+                raise
+            laenge //= 2
+            print(f"  Prompt zu lang, kürze Text auf {laenge} Zeichen")
+
+gesamt, letzte, folge = 0, 0, []
 with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
     while not args.limit or gesamt < args.limit:
         row = conn.execute("""
@@ -121,10 +137,19 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         eid, titel, tags, text = row
         letzte = eid
         try:
-            f = extrahiere(titel, tags, text)
-        except Exception as e:
-            print("Fehler bei Eintrag", eid, ":", e)
+            f = mit_kuerzen(titel, tags, text)
+            folge = []
+        except (requests.ConnectionError, requests.Timeout) as e:
+            print("Ollama nicht erreichbar bei Eintrag", eid, ":", e, "- Abbruch")
             break
+        except Exception as e:
+            # Fehler an diesem Eintrag: bleibt ohne Felder, kommt beim nächsten Lauf wieder dran
+            print(f"Fehler bei Eintrag {eid} ({(titel or '')[:60]}): {e}")
+            folge.append(eid)
+            if len(folge) >= MAX_FEHLER_FOLGE:
+                print(f"{len(folge)} Fehler hintereinander, vermutlich liegt es nicht an den Einträgen. Abbruch.")
+                break
+            continue
         conn.execute("UPDATE eintrag SET felder = %s WHERE id = %s", (Jsonb(f), eid))
         gesamt += 1
         print(f"[{eid}] {titel}\n{json.dumps(f, ensure_ascii=False, indent=2)}\n")
