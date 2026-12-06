@@ -45,6 +45,8 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 
 Fragen stellen geht mit `frage.py <Frage>`. Das Modell lässt sich mit `FRAGE_MODELL=…` wählen. Zuerst zerlegt das Modell die Frage in Suchbegriffe, Personen, Zeitraum (Jahre, Monate, von/bis) und ob nach dem Neuesten gefragt ist. Danach laufen eine Ähnlichkeitssuche (bge-m3) und eine Volltextsuche (Postgres, deutsch) über die Abschnitte, deren Ränge per Reciprocal Rank Fusion zusammengeführt werden. `--debug` zeigt den Plan und die Trefferliste. Für eine reine Ähnlichkeitssuche gibt es `suche.py <Text>`.
 
+`fristen.py` listet Fristen und Zahlungstermine aus den Feldern der Dokumente: abgelaufene der letzten 14 Tage und anstehende der nächsten 30 Tage (`--tage`, `--zurueck`). Es liest nur und läuft am Ende von `nachtlauf.sh` mit.
+
 `immich_featured_face.py` wählt für jede Person das schärfste Gesichtsfoto als Vorschaubild. Ohne `--apply` macht es nur einen Trockenlauf. Am besten läuft es vor `sync_fotos.py`.
 
 ## Daten

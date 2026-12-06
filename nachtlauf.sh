@@ -29,6 +29,8 @@ if [ "${1:-}" = "--im-container" ]; then
     done
     echo "=== $(date +%H:%M:%S) offene Vorschläge"
     python -u vorschlaege.py
+    echo "=== $(date +%H:%M:%S) Fristen"
+    python -u fristen.py || fehler="$fehler fristen"
     if [ -n "$fehler" ]; then
         echo "=== fertig, Fehler in:$fehler"
         exit 1
