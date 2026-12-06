@@ -33,6 +33,8 @@ SCHEMA = {
 p = argparse.ArgumentParser()
 p.add_argument("--limit", type=int, default=0, help="höchstens so viele Einträge (0 = alle)")
 p.add_argument("--debug", action="store_true", help="rohe Modellantwort mit ausgeben")
+p.add_argument("--ohne-tag", action="append", default=[], metavar="TAG",
+               help="Dokumente mit diesem Tag auslassen (mehrfach möglich, Groß/klein egal)")
 args = p.parse_args()
 
 MAX_NUMMERN = 6
@@ -111,8 +113,9 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         row = conn.execute("""
             SELECT id, titel, tags, inhalt_auszug FROM eintrag
             WHERE felder IS NULL AND typ = 'dokument' AND id > %s
+              AND NOT EXISTS (SELECT 1 FROM unnest(tags) t WHERE lower(t) = ANY(%s))
             ORDER BY id LIMIT 1
-        """, (letzte,)).fetchone()
+        """, (letzte, [t.lower() for t in args.ohne_tag])).fetchone()
         if not row:
             break
         eid, titel, tags, text = row
