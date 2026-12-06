@@ -21,8 +21,9 @@ korr = {c["id"]: c["name"] for c in alle("correspondents")}
 dtyp = {d["id"]: d["name"] for d in alle("document_types")}
 
 with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
-    n, fehlend = 0, set()
+    n, fehlend, gesehen = 0, set(), []
     for d in alle("documents"):
+        gesehen.append(str(d["id"]))
         t = [tags[i] for i in d["tags"] if i in tags]
         fehlend.update(("Tag", i) for i in d["tags"] if i not in tags)
         if d.get("correspondent") and d["correspondent"] not in korr:
@@ -54,7 +55,15 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
               d.get("created"), f"{PUB}/documents/{d['id']}/details", t,
               d.get("modified")))
         n += 1
-    print(f"{n} Dokumente verarbeitet")
+    # In Paperless gelöschte Dokumente auch im Katalog entfernen (Abschnitte und Beziehungen per CASCADE).
+    # Kommt gar nichts zurück, ist eher die API gestört als alles gelöscht: dann nichts anfassen.
+    weg = []
+    if gesehen:
+        weg = cur.execute("""DELETE FROM eintrag WHERE quelle = 'paperless' AND quelle_id <> ALL(%s)
+                             RETURNING quelle_id, titel""", (gesehen,)).fetchall()
+    print(f"{n} Dokumente verarbeitet, {len(weg)} gelöschte entfernt")
+    for qid, titel in weg:
+        print(f"  entfernt: {qid} {titel}")
     if fehlend:
         print("WARNUNG: Diese IDs sind für den Token-Benutzer nicht sichtbar, Rechte in Paperless prüfen:",
               ", ".join(f"{a} {i}" for a, i in sorted(fehlend)))
