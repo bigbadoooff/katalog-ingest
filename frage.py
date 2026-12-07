@@ -14,7 +14,8 @@ ART = {"dokument": "Dokument", "fototag": "Fototag", "person": "Person", "kontak
 
 args = sys.argv[1:]
 DEBUG = "--debug" in args
-frage = " ".join(a for a in args if a != "--debug")
+JSON = "--json" in args   # Antwort und Quellen als JSON (für die Oberfläche)
+frage = " ".join(a for a in args if a not in ("--debug", "--json"))
 if not frage:
     sys.exit("Aufruf: python frage.py [--debug] Deine Frage")
 
@@ -237,12 +238,20 @@ a = requests.post(f"{OLLAMA}/api/chat", json={
     "options": {"num_ctx": 8192, "temperature": 0.2},
     "messages": [{"role": "user", "content": prompt}]}, timeout=900)
 a.raise_for_status()
-print(a.json()["message"]["content"])
-print("\nQuellen:")
+antwort = a.json()["message"]["content"]
 quellen = {}
 for i, (eid, t, d, l, _) in enumerate(rows, 1):
     quellen.setdefault(eid, [[], d, t, l])[0].append(i)
 for i, (eid, t, d, l, _, _) in enumerate(weitere, len(rows) + 1):
     quellen.setdefault(eid, [[], d, t, l])[0].append(i)
+if JSON:
+    print(json.dumps({"antwort": antwort, "plan": {k: str(v) if isinstance(v, datetime.date) else v
+                                                   for k, v in plan.items()},
+                      "quellen": [{"id": eid, "nrs": nrs, "datum": str(d) if d else None, "titel": t,
+                                   "link": l, "typ": typen.get(eid)}
+                                  for eid, (nrs, d, t, l) in quellen.items()]}, ensure_ascii=False))
+    sys.exit(0)
+print(antwort)
+print("\nQuellen:")
 for nrs, d, t, l in quellen.values():
     print(f"[{','.join(map(str, nrs))}] {f'{d} ' if d else ''}{t}\n    {l}")

@@ -1,0 +1,259 @@
+"""Weboberfläche für den Katalog: suchen, ansehen, durch Beziehungen klicken, Fragen stellen,
+Vorschläge annehmen oder verwerfen.
+
+Läuft im Heimnetz ohne Login (bewusste Entscheidung des Architekten). Schreibt selbst nichts:
+Fragen laufen über frage.py, Vorschläge über vorschlaege.py, Fristen über fristen.py, jeweils mit
+deren eigenen Prüfungen.
+"""
+import os, sys, json, threading, subprocess, requests, psycopg
+from flask import Flask, jsonify, request, send_from_directory, abort
+
+WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ~/katalog-ingest
+sys.path.insert(0, WURZEL)
+
+def lade_env(pfad):
+    """.env wie docker --env-file lesen (KEY=Wert, ohne Anführungszeichen-Behandlung). Dockge kann
+    env_file außerhalb von /opt/stacks nicht prüfen, deshalb liest die Oberfläche die Datei selbst.
+    Gesetzte Variablen gelten auch für die aufgerufenen Skripte."""
+    if not os.path.exists(pfad):
+        return
+    for zeile in open(pfad, encoding="utf-8"):
+        zeile = zeile.rstrip("\r\n")
+        if not zeile.strip() or zeile.lstrip().startswith("#") or "=" not in zeile:
+            continue
+        k, v = zeile.split("=", 1)
+        os.environ.setdefault(k.strip(), v)
+
+lade_env(os.path.join(WURZEL, ".env"))
+from vorschlaege import beschreibung   # noqa: E402  gleiche Texte wie auf der Kommandozeile
+
+DSN = os.environ["DB_DSN"]
+OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
+PORT = int(os.environ.get("GUI_PORT", "8090"))
+KANDIDATEN, RRF_K, TREFFER = 60, 60, 60
+MAX_NACHBARN = 40
+frage_sperre = threading.Lock()
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+
+def db():
+    return psycopg.connect(DSN, autocommit=True)
+
+def datum(v):
+    return v.isoformat()[:10] if v else None
+
+@app.after_request
+def kopfzeilen(r):
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                            "connect-src 'self'; frame-ancestors 'none'")
+    return r
+
+def schreibschutz():
+    # Ändernde Aufrufe nur aus der eigenen Seite: fremde Webseiten können diesen Kopf nicht setzen
+    if request.headers.get("X-Katalog") != "1":
+        abort(403)
+
+@app.get("/")
+def start():
+    return send_from_directory(app.static_folder, "index.html")
+
+@app.get("/api/uebersicht")
+def uebersicht():
+    with db() as c:
+        typen = c.execute("""
+            SELECT typ, quelle, count(*), count(*) FILTER (WHERE status = 'fertig'),
+                   count(*) FILTER (WHERE status = 'neu' OR status = 'in_arbeit'),
+                   count(*) FILTER (WHERE status = 'fehler')
+            FROM eintrag GROUP BY 1, 2 ORDER BY 3 DESC""").fetchall()
+        vorschlaege = c.execute("SELECT count(*) FROM vorschlag WHERE status = 'offen'").fetchone()[0]
+        beziehungen = c.execute("SELECT art, count(*) FROM beziehung GROUP BY 1 ORDER BY 2 DESC").fetchall()
+    return jsonify(typen=[dict(typ=t, quelle=q, anzahl=n, fertig=f, offen=o, fehler=e) for t, q, n, f, o, e in typen],
+                   vorschlaege=vorschlaege, beziehungen=[dict(art=a, anzahl=n) for a, n in beziehungen])
+
+def einbetten(text):
+    try:
+        r = requests.post(f"{OLLAMA}/api/embed", json={"model": "bge-m3", "input": text}, timeout=30)
+        r.raise_for_status()
+        return str(r.json()["embeddings"][0])
+    except (requests.RequestException, KeyError, IndexError):
+        return None
+
+@app.get("/api/suche")
+def suche():
+    q = (request.args.get("q") or "").strip()
+    typ = request.args.get("typ") or ""
+    if not q:
+        return jsonify(treffer=[], hinweis="")
+    vek = einbetten(q)
+    werte = {"q": q, "v": vek, "typ": typ, "n": KANDIDATEN, "k": RRF_K, "m": TREFFER}
+    teile = ["""
+        SELECT a.id, row_number() OVER (ORDER BY ts_rank_cd(a.tsv, w) DESC) AS rang
+        FROM abschnitt a JOIN eintrag e ON e.id = a.eintrag_id, websearch_to_tsquery('german', %(q)s) w
+        WHERE a.tsv @@ w AND (%(typ)s = '' OR e.typ = %(typ)s)
+        ORDER BY ts_rank_cd(a.tsv, w) DESC LIMIT %(n)s"""]
+    if vek:
+        teile.append("""
+        SELECT a.id, row_number() OVER (ORDER BY a.embedding <=> %(v)s::vector) AS rang
+        FROM abschnitt a JOIN eintrag e ON e.id = a.eintrag_id
+        WHERE a.embedding IS NOT NULL AND (%(typ)s = '' OR e.typ = %(typ)s)
+        ORDER BY a.embedding <=> %(v)s::vector LIMIT %(n)s""")
+    sql = f"""
+        WITH x AS ({' UNION ALL '.join(f'({t})' for t in teile)}),
+        punkte AS (SELECT id, sum(1.0 / (%(k)s + rang)) AS score FROM x GROUP BY id),
+        je AS (
+            SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel, p.score, a.text,
+                   row_number() OVER (PARTITION BY e.id ORDER BY p.score DESC) AS rn,
+                   sum(p.score) OVER (PARTITION BY e.id) AS gesamt
+            FROM punkte p JOIN abschnitt a ON a.id = p.id JOIN eintrag e ON e.id = a.eintrag_id)
+        SELECT id, typ, quelle, titel, zeitstempel, gesamt,
+               ts_headline('german', text, websearch_to_tsquery('german', %(q)s),
+                           'StartSel=«, StopSel=», MaxFragments=2, MaxWords=25, MinWords=8, FragmentDelimiter= … ')
+        FROM je WHERE rn = 1 ORDER BY gesamt DESC LIMIT %(m)s"""
+    with db() as c:
+        try:
+            c.execute("SET hnsw.iterative_scan = relaxed_order")   # mit Typfilter genug Kandidaten finden
+        except psycopg.Error:
+            pass
+        rows = c.execute(sql, werte).fetchall()
+    return jsonify(treffer=[dict(id=i, typ=t, quelle=qu, titel=ti, datum=datum(z), score=round(float(s), 4), auszug=h)
+                            for i, t, qu, ti, z, s, h in rows],
+                   hinweis="" if vek else "Ollama nicht erreichbar: nur Volltextsuche")
+
+@app.get("/api/liste")
+def liste():
+    typ = request.args.get("typ") or ""
+    seite = max(0, int(request.args.get("seite", 0)))
+    with db() as c:
+        rows = c.execute("""
+            SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel,
+                   (SELECT count(*) FROM beziehung b WHERE b.von_id = e.id OR b.zu_id = e.id)
+            FROM eintrag e WHERE (%s = '' OR e.typ = %s)
+            ORDER BY e.zeitstempel DESC NULLS LAST, e.titel LIMIT 51 OFFSET %s
+        """, (typ, typ, seite * 50)).fetchall()
+    return jsonify(eintraege=[dict(id=i, typ=t, quelle=q, titel=ti, datum=datum(z), beziehungen=n)
+                              for i, t, q, ti, z, n in rows[:50]], weiter=len(rows) > 50)
+
+@app.get("/api/eintrag/<int:eid>")
+def eintrag(eid):
+    with db() as c:
+        e = c.execute("""
+            SELECT id, quelle, quelle_id, typ, titel, zusammenfassung, left(inhalt_auszug, 12000),
+                   length(inhalt_auszug), zeitstempel, link, tags, felder, status, ableitung,
+                   embedding IS NOT NULL
+            FROM eintrag WHERE id = %s""", (eid,)).fetchone()
+        if not e:
+            abort(404)
+        bez = c.execute("""
+            SELECT 'aus', b.art, b.ableitung, b.begruendung, x.id, x.typ, x.titel, x.zeitstempel
+            FROM beziehung b JOIN eintrag x ON x.id = b.zu_id WHERE b.von_id = %s
+            UNION ALL
+            SELECT 'ein', b.art, b.ableitung, b.begruendung, x.id, x.typ, x.titel, x.zeitstempel
+            FROM beziehung b JOIN eintrag x ON x.id = b.von_id WHERE b.zu_id = %s
+            ORDER BY 2, 8 DESC NULLS LAST LIMIT 1000""", (eid, eid)).fetchall()
+        aehnlich = c.execute("""
+            SELECT x.id, x.typ, x.titel, x.zeitstempel, x.embedding <=> e.embedding
+            FROM eintrag e, eintrag x
+            WHERE e.id = %s AND e.embedding IS NOT NULL AND x.embedding IS NOT NULL AND x.id <> e.id
+            ORDER BY x.embedding <=> e.embedding LIMIT 10""", (eid,)).fetchall()
+        vorschl = c.execute("""
+            SELECT id, art, inhalt FROM vorschlag WHERE status = 'offen' AND %s = ANY(quell_ids) ORDER BY id
+        """, (eid,)).fetchall()
+    (i, quelle, qid, typ, titel, zus, text, laenge, zeit, link, tags, felder, status, abl, emb) = e
+    return jsonify(
+        id=i, quelle=quelle, quelle_id=qid, typ=typ, titel=titel, zusammenfassung=zus, text=text,
+        text_gekuerzt=(laenge or 0) > 12000, datum=datum(zeit), link=link, tags=tags or [], felder=felder,
+        status=status, ableitung=abl, eingebettet=emb,
+        beziehungen=[dict(richtung=r, art=a, ableitung=ab, begruendung=bg, id=x, typ=t, titel=ti, datum=datum(z))
+                     for r, a, ab, bg, x, t, ti, z in bez],
+        aehnlich=[dict(id=x, typ=t, titel=ti, datum=datum(z), abstand=round(float(d), 3))
+                  for x, t, ti, z, d in aehnlich],
+        vorschlaege=[vorschlag_json(v, a, inh) for v, a, inh in vorschl])
+
+@app.get("/api/nachbarn/<int:eid>")
+def nachbarn(eid):
+    """Knoten und Kanten rund um einen Eintrag, für den Graphen."""
+    with db() as c:
+        mitte = c.execute("SELECT id, typ, titel, zeitstempel FROM eintrag WHERE id = %s", (eid,)).fetchone()
+        if not mitte:
+            abort(404)
+        kanten = c.execute("""
+            (SELECT b.von_id, b.zu_id, b.art, b.ableitung, x.id, x.typ, x.titel, x.zeitstempel
+             FROM beziehung b JOIN eintrag x ON x.id = b.zu_id WHERE b.von_id = %(e)s
+             ORDER BY x.zeitstempel DESC NULLS LAST LIMIT %(m)s)
+            UNION ALL
+            (SELECT b.von_id, b.zu_id, b.art, b.ableitung, x.id, x.typ, x.titel, x.zeitstempel
+             FROM beziehung b JOIN eintrag x ON x.id = b.von_id WHERE b.zu_id = %(e)s
+             ORDER BY x.zeitstempel DESC NULLS LAST LIMIT %(m)s)""", {"e": eid, "m": MAX_NACHBARN}).fetchall()
+        gesamt = c.execute("SELECT count(*) FROM beziehung WHERE von_id = %s OR zu_id = %s", (eid, eid)).fetchone()[0]
+        ids = list({k[4] for k in kanten} | {eid})
+        grad = dict(c.execute("""
+            SELECT id, (SELECT count(*) FROM beziehung b WHERE b.von_id = e.id OR b.zu_id = e.id)
+            FROM eintrag e WHERE id = ANY(%s)""", (ids,)).fetchall())
+    knoten = {mitte[0]: dict(id=mitte[0], typ=mitte[1], titel=mitte[2], datum=datum(mitte[3]), grad=grad.get(mitte[0], 0))}
+    for _, _, _, _, x, t, ti, z in kanten:
+        knoten[x] = dict(id=x, typ=t, titel=ti, datum=datum(z), grad=grad.get(x, 0))
+    return jsonify(knoten=list(knoten.values()),
+                   kanten=[dict(von=v, zu=z, art=a, ableitung=ab) for v, z, a, ab, *_ in kanten],
+                   gesamt=gesamt, gezeigt=len(kanten))
+
+def vorschlag_json(vid, art, inhalt):
+    try:
+        kopf, grund = beschreibung(art, inhalt)
+    except Exception:
+        kopf, grund = art, json.dumps(inhalt, ensure_ascii=False)[:300]
+    return dict(id=vid, art=art, kopf=kopf, grund=grund,
+                von=inhalt.get("von"), zu=inhalt.get("zu"))
+
+@app.get("/api/vorschlaege")
+def vorschlaege():
+    with db() as c:
+        rows = c.execute("SELECT id, art, inhalt FROM vorschlag WHERE status = 'offen' ORDER BY id").fetchall()
+    return jsonify(vorschlaege=[vorschlag_json(*r) for r in rows])
+
+def skript(*argumente, timeout=120):
+    r = subprocess.run([sys.executable, "-u", *argumente], cwd=WURZEL, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout, r.stderr
+
+@app.post("/api/vorschlag/<int:vid>/<aktion>")
+def vorschlag_entscheiden(vid, aktion):
+    schreibschutz()
+    if aktion not in ("ja", "nein"):
+        abort(400)
+    code, aus, fehler = skript("vorschlaege.py", aktion, str(vid))
+    return jsonify(ok=code == 0 and "NICHT" not in aus and "nicht gefunden" not in aus,
+                   ausgabe=(aus + fehler).strip())
+
+@app.get("/api/fristen")
+def fristen():
+    tage = str(max(1, min(365, int(request.args.get("tage", 30)))))
+    zurueck = str(max(0, min(365, int(request.args.get("zurueck", 14)))))
+    code, aus, fehler = skript("fristen.py", "--tage", tage, "--zurueck", zurueck)
+    return jsonify(ok=code == 0, ausgabe=(aus + fehler).strip())
+
+@app.post("/api/frage")
+def frage():
+    schreibschutz()
+    text = ((request.get_json(silent=True) or {}).get("frage") or "").strip()
+    if not text:
+        abort(400)
+    if not frage_sperre.acquire(blocking=False):
+        return jsonify(ok=False, fehler="Es läuft schon eine Frage, das Modell beantwortet eine nach der anderen."), 409
+    try:
+        code, aus, fehler = skript("frage.py", "--json", text, timeout=1200)
+    except subprocess.TimeoutExpired:
+        return jsonify(ok=False, fehler="Zeitüberschreitung: das Modell hat nicht rechtzeitig geantwortet."), 504
+    finally:
+        frage_sperre.release()
+    if code != 0:
+        return jsonify(ok=False, fehler=(fehler or aus).strip()[-1500:]), 502
+    try:
+        return jsonify(ok=True, **json.loads(aus.strip().splitlines()[-1]), hinweise=fehler.strip())
+    except (ValueError, IndexError):
+        return jsonify(ok=False, fehler="Unerwartete Ausgabe von frage.py: " + aus[-500:]), 502
+
+if __name__ == "__main__":
+    from waitress import serve
+    print(f"Katalog-Oberfläche auf Port {PORT}")
+    serve(app, host="0.0.0.0", port=PORT, threads=8)

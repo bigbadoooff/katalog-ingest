@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katalog</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/cytoscape.min.js"></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Katalog</h1>
+  <div id="kopfzahlen" class="kopfzahlen"></div>
+</header>
+<main>
+  <aside id="links">
+    <nav class="reiter" role="tablist">
+      <button data-reiter="suche" class="aktiv">Suche</button>
+      <button data-reiter="liste">Durchblättern</button>
+      <button data-reiter="frage">Frage</button>
+      <button data-reiter="vorschlaege">Vorschläge <span id="vz" class="zahl"></span></button>
+      <button data-reiter="fristen">Fristen</button>
+      <button data-reiter="uebersicht">Übersicht</button>
+    </nav>
+
+    <section id="r-suche" class="reiterseite aktiv">
+      <form id="suchform" class="zeile">
+        <input id="q" type="search" placeholder="Suchen in Dokumenten, Mails, Kontakten, Fotos …" autocomplete="off">
+        <select id="suchtyp" class="typwahl"></select>
+      </form>
+      <p id="suchhinweis" class="hinweis"></p>
+      <ol id="treffer" class="liste"></ol>
+    </section>
+
+    <section id="r-liste" class="reiterseite">
+      <div class="zeile"><select id="listentyp" class="typwahl"></select></div>
+      <ol id="eintraege" class="liste"></ol>
+      <div class="zeile blaettern">
+        <button id="zurueck" type="button">← Neuere</button>
+        <span id="seitennr"></span>
+        <button id="weiter" type="button">Ältere →</button>
+      </div>
+    </section>
+
+    <section id="r-frage" class="reiterseite">
+      <form id="frageform">
+        <textarea id="fragetext" rows="3" placeholder="z. B. Was stand in der letzten Rechnung der Stadtwerke?"></textarea>
+        <button type="submit" id="fragen">Fragen</button>
+      </form>
+      <p class="hinweis">Das lokale Modell antwortet nur aus dem Katalog. Eine Antwort kann ein bis zwei Minuten dauern, der PC muss an sein.</p>
+      <div id="antwort"></div>
+    </section>
+
+    <section id="r-vorschlaege" class="reiterseite">
+      <p class="hinweis">„Übernehmen“ schreibt je nach Art in den Katalog, in Immich oder in Radicale, genau wie <code>vorschlaege.py ja</code>.</p>
+      <ol id="vorschlagliste" class="liste"></ol>
+    </section>
+
+    <section id="r-fristen" class="reiterseite">
+      <div class="zeile">
+        <label>nächste <select id="fristtage"><option>14</option><option selected>30</option><option>90</option><option>365</option></select> Tage</label>
+      </div>
+      <pre id="fristen" class="ausgabe"></pre>
+    </section>
+
+    <section id="r-uebersicht" class="reiterseite">
+      <div id="uebersicht"></div>
+    </section>
+  </aside>
+
+  <section id="mitte">
+    <div id="graph"></div>
+    <div id="graphleiste">
+      <span id="graphinfo">Eintrag wählen: Klick öffnet, Doppelklick blendet die Nachbarn ein.</span>
+      <button id="neuordnen" type="button">Neu anordnen</button>
+    </div>
+    <div id="legende"></div>
+  </section>
+
+  <aside id="rechts">
+    <div id="detail" class="leer">Noch nichts gewählt.</div>
+  </aside>
+</main>
+</body>
+</html>

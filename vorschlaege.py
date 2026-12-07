@@ -85,40 +85,44 @@ def uebernimm_foto(i):
         return f"CardDAV-Fehler HTTP {r.status_code}: {r.text[:200]}"
     return None
 
-with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn, conn.cursor() as cur:
-    if len(sys.argv) == 1:
-        rows = cur.execute("SELECT id, art, inhalt FROM vorschlag WHERE status = 'offen' ORDER BY id").fetchall()
-        for vid, art, i in rows:
-            kopf, grund = beschreibung(art, i)
-            print(f"[{vid}] {kopf}\n      {grund}")
-        print(f"\n{len(rows)} offene Vorschläge\n\n{HILFE}")
-        sys.exit()
+def main():
+    with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn, conn.cursor() as cur:
+        if len(sys.argv) == 1:
+            rows = cur.execute("SELECT id, art, inhalt FROM vorschlag WHERE status = 'offen' ORDER BY id").fetchall()
+            for vid, art, i in rows:
+                kopf, grund = beschreibung(art, i)
+                print(f"[{vid}] {kopf}\n      {grund}")
+            print(f"\n{len(rows)} offene Vorschläge\n\n{HILFE}")
+            return
 
-    aktion, ids = sys.argv[1], [int(x) for x in sys.argv[2:]]
-    if aktion not in ("ja", "nein") or not ids:
-        sys.exit(HILFE)
-    for vid in ids:
-        row = cur.execute("SELECT art, inhalt FROM vorschlag WHERE id = %s AND status = 'offen'",
-                          (vid,)).fetchone()
-        if not row:
-            print(f"[{vid}] nicht gefunden oder nicht mehr offen")
-            continue
-        art, i = row
-        kopf, _ = beschreibung(art, i)
-        if aktion == "nein":
-            cur.execute("UPDATE vorschlag SET status = 'verworfen' WHERE id = %s", (vid,))
-            print(f"[{vid}] verworfen: {kopf}")
-            continue
-        if art == "beziehung":
-            fehler = uebernimm_beziehung(cur, vid, i)
-        elif art == "geburtstag_immich":
-            fehler = uebernimm_geburtstag(i)
-        elif art == "foto_kontakt":
-            fehler = uebernimm_foto(i)
-        else:
-            fehler = f"Art {art} kann noch nicht übernommen werden"
-        if fehler:
-            print(f"[{vid}] NICHT übernommen: {fehler}")
-            continue
-        cur.execute("UPDATE vorschlag SET status = 'uebernommen' WHERE id = %s", (vid,))
-        print(f"[{vid}] übernommen: {kopf}")
+        aktion, ids = sys.argv[1], [int(x) for x in sys.argv[2:]]
+        if aktion not in ("ja", "nein") or not ids:
+            sys.exit(HILFE)
+        for vid in ids:
+            row = cur.execute("SELECT art, inhalt FROM vorschlag WHERE id = %s AND status = 'offen'",
+                              (vid,)).fetchone()
+            if not row:
+                print(f"[{vid}] nicht gefunden oder nicht mehr offen")
+                continue
+            art, i = row
+            kopf, _ = beschreibung(art, i)
+            if aktion == "nein":
+                cur.execute("UPDATE vorschlag SET status = 'verworfen' WHERE id = %s", (vid,))
+                print(f"[{vid}] verworfen: {kopf}")
+                continue
+            if art == "beziehung":
+                fehler = uebernimm_beziehung(cur, vid, i)
+            elif art == "geburtstag_immich":
+                fehler = uebernimm_geburtstag(i)
+            elif art == "foto_kontakt":
+                fehler = uebernimm_foto(i)
+            else:
+                fehler = f"Art {art} kann noch nicht übernommen werden"
+            if fehler:
+                print(f"[{vid}] NICHT übernommen: {fehler}")
+                continue
+            cur.execute("UPDATE vorschlag SET status = 'uebernommen' WHERE id = %s", (vid,))
+            print(f"[{vid}] übernommen: {kopf}")
+
+if __name__ == "__main__":
+    main()
