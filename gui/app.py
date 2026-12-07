@@ -88,29 +88,36 @@ def suche():
         return jsonify(treffer=[], hinweis="")
     vek = einbetten(q)
     werte = {"q": q, "v": vek, "typ": typ, "n": KANDIDATEN, "k": RRF_K, "m": TREFFER}
+    # Je Suchart die besten Abschnitte holen, daraus die Einträge nach ihrem besten Abschnitt reihen
+    # und erst diese Ränge per RRF zusammenführen: so zählt ein Eintrag, den beide Sucharten finden,
+    # auch wenn sie verschiedene Abschnitte treffen.
     teile = ["""
-        SELECT a.id, row_number() OVER (ORDER BY ts_rank_cd(a.tsv, w) DESC) AS rang
+        SELECT a.id, a.eintrag_id, 't' AS art, row_number() OVER (ORDER BY ts_rank_cd(a.tsv, w) DESC) AS rang
         FROM abschnitt a JOIN eintrag e ON e.id = a.eintrag_id, websearch_to_tsquery('german', %(q)s) w
         WHERE a.tsv @@ w AND (%(typ)s = '' OR e.typ = %(typ)s)
         ORDER BY ts_rank_cd(a.tsv, w) DESC LIMIT %(n)s"""]
     if vek:
         teile.append("""
-        SELECT a.id, row_number() OVER (ORDER BY a.embedding <=> %(v)s::vector) AS rang
+        SELECT a.id, a.eintrag_id, 'v' AS art, row_number() OVER (ORDER BY a.embedding <=> %(v)s::vector) AS rang
         FROM abschnitt a JOIN eintrag e ON e.id = a.eintrag_id
         WHERE a.embedding IS NOT NULL AND (%(typ)s = '' OR e.typ = %(typ)s)
         ORDER BY a.embedding <=> %(v)s::vector LIMIT %(n)s""")
     sql = f"""
         WITH x AS ({' UNION ALL '.join(f'({t})' for t in teile)}),
-        punkte AS (SELECT id, sum(1.0 / (%(k)s + rang)) AS score FROM x GROUP BY id),
-        je AS (
-            SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel, p.score, a.text,
-                   row_number() OVER (PARTITION BY e.id ORDER BY p.score DESC) AS rn,
-                   max(p.score) OVER (PARTITION BY e.id) AS gesamt   -- bester Abschnitt, sonst gewinnen lange Texte
-            FROM punkte p JOIN abschnitt a ON a.id = p.id JOIN eintrag e ON e.id = a.eintrag_id)
-        SELECT id, typ, quelle, titel, zeitstempel, gesamt,
-               ts_headline('german', text, websearch_to_tsquery('german', %(q)s),
+        best AS (
+            SELECT eintrag_id, art, min(rang) AS r, (array_agg(id ORDER BY rang))[1] AS aid
+            FROM x GROUP BY eintrag_id, art),
+        gereiht AS (
+            SELECT *, row_number() OVER (PARTITION BY art ORDER BY r) AS er FROM best),
+        punkte AS (
+            SELECT eintrag_id, sum(1.0 / (%(k)s + er)) AS score,
+                   (array_agg(aid ORDER BY art = 't' DESC, er))[1] AS aid   -- Auszug bevorzugt aus dem Volltexttreffer
+            FROM gereiht GROUP BY eintrag_id)
+        SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel, p.score,
+               ts_headline('german', a.text, websearch_to_tsquery('german', %(q)s),
                            'StartSel=«, StopSel=», MaxFragments=2, MaxWords=25, MinWords=8, FragmentDelimiter= … ')
-        FROM je WHERE rn = 1 ORDER BY gesamt DESC LIMIT %(m)s"""
+        FROM punkte p JOIN eintrag e ON e.id = p.eintrag_id JOIN abschnitt a ON a.id = p.aid
+        ORDER BY p.score DESC LIMIT %(m)s"""
     with db() as c:
         try:
             c.execute("SET hnsw.iterative_scan = relaxed_order")   # mit Typfilter genug Kandidaten finden
