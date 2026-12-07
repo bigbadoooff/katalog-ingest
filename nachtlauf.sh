@@ -9,6 +9,7 @@ SCHRITTE="
 ingest_paperless
 ingest_radicale
 ingest_immich
+ingest_mail
 worker_abschnitte
 worker_zusammenfassung
 worker_felder

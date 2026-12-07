@@ -41,7 +41,7 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
             z = ziel(t, klassen)
             if z:
                 soll.add((eid, *z, t))
-            elif not t.startswith(("art:", "gruppe:")) and t not in klassen:
+            elif not t.startswith(("art:", "gruppe:", "label:")) and t not in klassen:
                 unbekannt.add(t)
 
     knoten = {}

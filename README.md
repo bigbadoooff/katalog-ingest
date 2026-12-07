@@ -1,6 +1,6 @@
 # katalog-ingest
 
-Ein privater KI-Katalog über die Daten im HomeLab: Paperless-Dokumente, Radicale-Kontakte und Immich-Personen. Alles landet in einer Datenbank, wird durchsuchbar und miteinander verknüpft.
+Ein privater KI-Katalog über die Daten im HomeLab: Paperless-Dokumente, Gmail-Mails, Radicale-Kontakte und Immich-Personen. Alles landet in einer Datenbank, wird durchsuchbar und miteinander verknüpft.
 
 ## Rollen
 
@@ -32,7 +32,7 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 
 | Schritt | Skript | Ollama |
 |---|---|---|
-| 1. Einlesen | `ingest_paperless.py`, `ingest_radicale.py`, `ingest_immich.py` (Personen und Fototage der letzten 10 Jahre) | – |
+| 1. Einlesen | `ingest_paperless.py`, `ingest_radicale.py`, `ingest_immich.py` (Personen und Fototage der letzten 10 Jahre), `ingest_mail.py` (Gmail per IMAP, nur lesend, alle neuen Mails) | – |
 | 2. Abschnitte und Embeddings | `worker_abschnitte.py` | bge-m3 |
 | 3. Zusammenfassung (nur Dokumente) | `worker_zusammenfassung.py` | gemma3 |
 | 4. Feste Felder wie Art, Absender, Betrag, Nummern, Fristen (im Nachtlauf ohne Dokumente mit Tag `Neu`) | `worker_felder.py --ohne-tag Neu` | gemma3 |
@@ -55,6 +55,7 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 `docker exec -i katalog-db psql -U katalog -d katalog < schema.sql`
 
 - `eintrag`: Dokumente, Kontakte, Immich-Personen, Fototage (ein Eintrag je Tag mit Orten, Personen und Bildbeschreibungen) und Knoten (Absender, Personen, Vorgänge) mit `zusammenfassung`, `felder` (jsonb) und `embedding`
+- Mails (`typ = 'mail'`, `quelle = 'gmail'`): Kopfzeilen und Text, von Anhängen nur die Namen; Gmail-Labels als Tags `label:…`. Zusammenfassung und Felder gibt es für Mails bisher nicht.
 - `abschnitt`: Textstücke mit Embedding und Volltextindex (`tsv`, berechnet, deutsch) für `frage.py`
 - `beziehung`: Verknüpfungen (von, betrifft, gehoert_zu, aehnlich, ist, erwaehnt, zeigt = Fototag → Person, selber_tag = Dokument → Fototag am Dokumentdatum). `ableitung = true` heißt berechnet, `false` heißt vom Architekten bestätigt.
 - `vorschlag`: offene, übernommene und verworfene Vorschläge
@@ -62,7 +63,7 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 
 ## .env
 
-`PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`
+`MAIL_USER`, `MAIL_PASSWORD` (Gmail-App-Passwort), `PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`
 
 Die Datei wird nie eingecheckt.
 

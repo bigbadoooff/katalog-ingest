@@ -10,7 +10,7 @@ MAX_VERWANDT = 6
 MAX_PERSONEN = 3
 MAX_FOTOTAGE = 8
 MAX_PERSONEN_DOKUMENTE = 3
-ART = {"dokument": "Dokument", "fototag": "Fototag", "person": "Person", "kontakt": "Kontakt"}
+ART = {"dokument": "Dokument", "fototag": "Fototag", "person": "Person", "kontakt": "Kontakt", "mail": "Mail"}
 
 args = sys.argv[1:]
 DEBUG = "--debug" in args
@@ -44,7 +44,7 @@ def tag(v):
 def plane(frage):
     prompt = (
         f"Heute ist der {datetime.date.today().isoformat()}. Bereite die folgende Frage für eine Suche "
-        "in privaten Daten vor (Dokumente, Fototage, Kontakte). Gib zurück:\n"
+        "in privaten Daten vor (Dokumente, Mails, Fototage, Kontakte). Gib zurück:\n"
         "- suchbegriffe: Wörter, Namen, Nummern oder Fachbegriffe aus der Frage, die wörtlich in einer "
         "passenden Stelle stehen könnten. Keine Fragewörter und Füllwörter.\n"
         "- personen: Namen der Personen, um die es in der Frage geht, so wie sie in der Frage stehen.\n"
@@ -223,7 +223,7 @@ for i, (eid, t, d, l, x, ueber) in enumerate(weitere, len(rows) + 1):
     kontext += "\n\n" + stelle(i, eid, t, d, (x or "-")[:600])
 
 prompt = (
-    "Du beantwortest Fragen zu privaten Daten: Dokumente, Fototage (je Tag Orte, Personen und "
+    "Du beantwortest Fragen zu privaten Daten: Dokumente, Mails, Fototage (je Tag Orte, Personen und "
     "Bildbeschreibungen) und Kontakte. Nutze ausschließlich die folgenden Textstellen. Steht die "
     "Antwort nicht darin, sag das ehrlich. Bei Fototagen fasse zusammen, was die Bildbeschreibungen "
     "zeigen, wo die Fotos entstanden sind und wer dabei war. Antworte kurz auf Deutsch und nenne "
