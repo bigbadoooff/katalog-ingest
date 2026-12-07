@@ -15,8 +15,9 @@ Was an eine Quelle geschrieben werden soll, wird zuerst als Eintrag in der Tabel
 | Teil | Ort |
 |---|---|
 | Postgres 17 mit pgvector (`katalog-db`) | Dockge-Stack `katalog` auf jarvis, Port 5432 nur über localhost |
-| Ollama mit `bge-m3` (Embeddings) und `gemma3:12b` (Texte, Felder, Einordnung) | Windows-PC, GTX 1060 mit 6 GB; läuft nachts als Batch |
+| Ollama mit `bge-m3` (Embeddings) und `gemma3:12b` (Texte, Felder, Einordnung) | Windows-PC, GTX 1060 mit 3 GB (gemma3 läuft deshalb größtenteils auf der CPU); läuft nachts als Batch |
 | Paperless-ngx, Radicale, Immich | eigene Stacks auf jarvis |
+| Weboberfläche (`katalog-gui`) | Dockge-Stack `katalog` auf jarvis, http://192.168.1.22:8090 im Heimnetz |
 
 Auf jarvis wird nichts installiert. Jedes Skript läuft in einem Wegwerf-Container:
 
@@ -43,11 +44,52 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 | 7. Abgleich mit Immich (nur Vorschläge) | `sync_geburtstage.py` (Kontakt → Immich), `sync_fotos.py` (Immich → Kontakt) | – |
 | 8. Vorschläge prüfen | `vorschlaege.py`, `vorschlaege.py ja 3 5`, `vorschlaege.py nein 4` | – |
 
-Fragen stellen geht mit `frage.py <Frage>`. Das Modell lässt sich mit `FRAGE_MODELL=…` wählen. Zuerst zerlegt das Modell die Frage in Suchbegriffe, Personen, Zeitraum (Jahre, Monate, von/bis) und ob nach dem Neuesten gefragt ist. Danach laufen eine Ähnlichkeitssuche (bge-m3) und eine Volltextsuche (Postgres, deutsch) über die Abschnitte, deren Ränge per Reciprocal Rank Fusion zusammengeführt werden. `--debug` zeigt den Plan und die Trefferliste. Für eine reine Ähnlichkeitssuche gibt es `suche.py <Text>`.
+Fragen stellen geht mit `frage.py <Frage>`. Das Modell lässt sich mit `FRAGE_MODELL=…` wählen. Zuerst zerlegt das Modell die Frage in Suchbegriffe, Personen, Zeitraum (Jahre, Monate, von/bis) und ob nach dem Neuesten gefragt ist. Danach laufen eine Ähnlichkeitssuche (bge-m3) und eine Volltextsuche (Postgres, deutsch) über die Abschnitte, deren Ränge per Reciprocal Rank Fusion zusammengeführt werden. `--debug` zeigt den Plan und die Trefferliste, `--json` gibt Antwort und Quellen als JSON aus (für die Oberfläche). Für eine reine Ähnlichkeitssuche gibt es `suche.py <Text>`.
 
 `fristen.py` listet Fristen und Zahlungstermine aus den Feldern der Dokumente: abgelaufene der letzten 14 Tage und anstehende der nächsten 30 Tage (`--tage`, `--zurueck`). Es liest nur und läuft am Ende von `nachtlauf.sh` mit.
 
 `immich_featured_face.py` wählt für jede Person das schärfste Gesichtsfoto als Vorschaubild. Ohne `--apply` macht es nur einen Trockenlauf. Am besten läuft es vor `sync_fotos.py`.
+
+## Oberfläche
+
+Unter http://192.168.1.22:8090 läuft eine Weboberfläche für den Katalog. Sie ist nur im Heimnetz und über WireGuard erreichbar und hat bewusst keinen Login: Wer im Heimnetz ist, sieht alle Dokumente und Mails und kann Vorschläge annehmen.
+
+| Reiter | Inhalt |
+|---|---|
+| Suche | Volltext- und Ähnlichkeitssuche über alle Abschnitte, optional nach Typ gefiltert, mit markierten Fundstellen |
+| Durchblättern | alle Einträge nach Datum, je Typ |
+| Frage | Frage an das lokale Modell über `frage.py --json`; die Quellennummern in der Antwort sind anklickbar. Es läuft immer nur eine Frage gleichzeitig. |
+| Vorschläge | offene Vorschläge übernehmen oder verwerfen über `vorschlaege.py`, mit denselben Prüfungen wie auf der Kommandozeile |
+| Fristen | Ausgabe von `fristen.py` |
+| Übersicht | Einträge je Typ und Quelle (eingebettet, offen, Fehler) und Beziehungen je Art |
+
+In der Mitte zeigt ein Graph den gewählten Eintrag mit seinen Beziehungen. Ein Klick öffnet einen Knoten, ein Doppelklick blendet dessen Nachbarn ein. Gestrichelt umrandete Knoten haben noch nicht gezeigte Beziehungen, blaue Kanten sind vom Architekten bestätigt. Rechts stehen die Details: Zusammenfassung, Felder, Tags, Beziehungen, ähnliche Einträge, der Text und ein Link in die Quelle.
+
+Die Suche der Oberfläche fragt das Modell nicht, sie ist deshalb schnell. Sie führt die Ränge der Einträge aus Volltext- und Ähnlichkeitssuche per Reciprocal Rank Fusion zusammen und gewichtet Ähnlichkeitstreffer halb, weil der Volltext bei Namen und Nummern verlässlicher ist. Ist Ollama nicht erreichbar, sucht sie nur im Volltext.
+
+Technik: `gui/app.py` (Flask mit waitress), `gui/static/` (HTML, CSS, JavaScript und Cytoscape.js 3.35.0 als lokale Datei, nichts wird aus dem Internet geladen). Die Oberfläche schreibt nicht selbst in die Datenbank, sondern ruft dafür die Skripte auf. Ändernde Aufrufe verlangen den Kopf `X-Katalog: 1`, damit fremde Webseiten sie nicht auslösen können.
+
+Der Dienst steht im Dockge-Stack `katalog`:
+
+```yaml
+  gui:
+    image: python:3.12-slim
+    container_name: katalog-gui
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GUI_PORT: "8090"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /home/martin/katalog-ingest:/app:ro
+    working_dir: /app
+    command: sh -c "pip install -q --root-user-action=ignore --disable-pip-version-check flask waitress requests 'psycopg[binary]' && python -u gui/app.py"
+    depends_on:
+      db:
+        condition: service_healthy
+```
+
+Dockge kann `env_file` außerhalb von `/opt/stacks` nicht prüfen. Deshalb liest `gui/app.py` die `.env` aus dem eingebundenen Ordner selbst, im selben Format wie `docker --env-file`. Nach Änderungen am Code reicht `docker restart katalog-gui`.
 
 ## Daten
 
