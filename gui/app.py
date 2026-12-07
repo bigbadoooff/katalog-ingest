@@ -31,6 +31,7 @@ DSN = os.environ["DB_DSN"]
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 PORT = int(os.environ.get("GUI_PORT", "8090"))
 KANDIDATEN, RRF_K, TREFFER = 60, 60, 60
+VEKTOR_GEWICHT = 0.5   # Bedeutungstreffer zählen halb: bei Namen und Nummern ist der Volltext verlässlicher
 MAX_NACHBARN = 40
 frage_sperre = threading.Lock()
 
@@ -87,7 +88,7 @@ def suche():
     if not q:
         return jsonify(treffer=[], hinweis="")
     vek = einbetten(q)
-    werte = {"q": q, "v": vek, "typ": typ, "n": KANDIDATEN, "k": RRF_K, "m": TREFFER}
+    werte = {"q": q, "v": vek, "typ": typ, "n": KANDIDATEN, "k": RRF_K, "m": TREFFER, "wv": VEKTOR_GEWICHT}
     # Je Suchart die besten Abschnitte holen, daraus die Einträge nach ihrem besten Abschnitt reihen
     # und erst diese Ränge per RRF zusammenführen: so zählt ein Eintrag, den beide Sucharten finden,
     # auch wenn sie verschiedene Abschnitte treffen.
@@ -110,7 +111,7 @@ def suche():
         gereiht AS (
             SELECT *, row_number() OVER (PARTITION BY art ORDER BY r) AS er FROM best),
         punkte AS (
-            SELECT eintrag_id, sum(1.0 / (%(k)s + er)) AS score,
+            SELECT eintrag_id, sum(CASE WHEN art = 't' THEN 1.0 ELSE %(wv)s END / (%(k)s + er)) AS score,
                    (array_agg(aid ORDER BY art = 't' DESC, er))[1] AS aid   -- Auszug bevorzugt aus dem Volltexttreffer
             FROM gereiht GROUP BY eintrag_id)
         SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel, p.score,
