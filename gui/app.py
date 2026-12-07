@@ -105,7 +105,7 @@ def suche():
         je AS (
             SELECT e.id, e.typ, e.quelle, e.titel, e.zeitstempel, p.score, a.text,
                    row_number() OVER (PARTITION BY e.id ORDER BY p.score DESC) AS rn,
-                   sum(p.score) OVER (PARTITION BY e.id) AS gesamt
+                   max(p.score) OVER (PARTITION BY e.id) AS gesamt   -- bester Abschnitt, sonst gewinnen lange Texte
             FROM punkte p JOIN abschnitt a ON a.id = p.id JOIN eintrag e ON e.id = a.eintrag_id)
         SELECT id, typ, quelle, titel, zeitstempel, gesamt,
                ts_headline('german', text, websearch_to_tsquery('german', %(q)s),
