@@ -1,13 +1,36 @@
-import os, re, psycopg
+import os, re, sys, email.utils, psycopg
+from datetime import timedelta
 from psycopg.types.json import Jsonb
 from abgleich import kontakte_laden, finde_kontakt, passung
 
+# --trockenlauf: alles berechnen und zählen, am Ende aber nichts speichern
+TROCKEN = "--trockenlauf" in sys.argv
 FAMILIE = "Engler"
 # Wörter, die beim Namensabgleich Kontakt <-> Absender nicht zählen
 FUELLWOERTER = {"med", "prof", "dipl", "praxis", "zahnarztpraxis", "kinderarzt", "hno",
                 "gmbh", "und", "der", "die", "das", "von"}
 AEHNLICH_AB = 0.75
-ARTEN = ("von", "betrifft", "gehoert_zu", "aehnlich", "ist", "erwaehnt", "zeigt", "selber_tag")
+ARTEN = ("von", "betrifft", "gehoert_zu", "aehnlich", "ist", "erwaehnt", "zeigt", "selber_tag",
+         "an", "anhang", "folgt")
+# Mail-Anhang und Paperless-Dokument gehören zusammen, wenn der Dateiname gleich ist und das Dokument
+# kurz nach der Mail in Paperless kam oder sein Datum nah an der Mail liegt
+ANHANG_EINGANG, ANHANG_DATUM = timedelta(days=7), timedelta(days=14)
+
+def norm_adresse(a):
+    a = (a or "").strip().lower()
+    return a[:-len("googlemail.com")] + "gmail.com" if a.endswith("@googlemail.com") else a
+
+# Die eigene Adresse steht in fast jeder Mail und würde alles mit allem verbinden
+EIGENE = {norm_adresse(a) for a in re.split(r"[,\s]+", os.environ.get("MAIL_USER", "")) if "@" in a}
+
+def kopfzeilen(text):
+    """Von/An/Cc/Betreff/Anhänge stehen bei Mails vor der ersten Leerzeile (ingest_mail.py)."""
+    k = {}
+    for z in (text or "").split("\n\n", 1)[0].split("\n"):
+        if ": " in z:
+            n, w = z.split(": ", 1)
+            k.setdefault(n, w)
+    return k
 
 def ziel(tag, klassen):
     if tag.startswith("von:"):
@@ -93,8 +116,66 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
         if ergebnis == "ok" and passung(name, k)[0] <= 2:
             kanten.append((eid, k["id"], "ist", f"Immich-Person, {grund}"))
 
+    # Mails: Adressen aus Von (art von) und An/Cc (art an) werden eigene Knoten, ohne die eigene Adresse.
+    # Adresse -> Kontakt, wenn die Adresse beim Kontakt steht. Mail -> Paperless-Dokument über den Anhang.
+    # Ob eine Adresse zu einem Paperless-Absender gehört, entscheidet worker_adressen.py (als Vorschlag).
+    kontakt_mail = {}
+    for kid, _, text in kontakte:
+        for m in kennungen(text)[0]:
+            kontakt_mail.setdefault(norm_adresse(m), set()).add(kid)
+    dateien = {}
+    for did, datei, dazu, erstellt in cur.execute("""
+            SELECT id, lower(meta->>'datei'), (meta->>'hinzugefuegt')::timestamptz, zeitstempel
+            FROM eintrag WHERE typ = 'dokument' AND meta->>'datei' IS NOT NULL""").fetchall():
+        dateien.setdefault(datei, []).append((did, dazu, erstellt))
+    adressen, n_anhang = {}, 0
+    for mid, text, zeit, meta in cur.execute("""
+            SELECT id, left(inhalt_auszug, 4000), zeitstempel, meta FROM eintrag WHERE typ = 'mail'""").fetchall():
+        k = kopfzeilen(text)
+        for art, felder in (("von", ("Von",)), ("an", ("An", "Cc"))):
+            for _, adr in email.utils.getaddresses([k.get(f, "") for f in felder]):
+                adr = norm_adresse(adr)
+                if "@" in adr and adr not in EIGENE:
+                    adressen.setdefault(adr, set()).add((mid, art))
+        anh = (meta or {}).get("anhaenge")
+        if anh is None:   # Mails von vor dem Feld meta: Namen aus der Kopfzeile
+            anh = [a for a in k.get("Anhänge", "").split(", ") if a]
+        if zeit:
+            for a in {a.lower() for a in anh}:
+                for did, dazu, erstellt in dateien.get(a, []):
+                    if (dazu and abs(dazu - zeit) <= ANHANG_EINGANG) or \
+                       (erstellt and abs(erstellt - zeit) <= ANHANG_DATUM):
+                        kanten.append((mid, did, "anhang", f"Anhang {a}"))
+                        n_anhang += 1
+    n_adr_kontakt = 0
+    for adr, mails in adressen.items():
+        aid = cur.execute("""
+            INSERT INTO eintrag (quelle, quelle_id, typ, titel, ableitung, status)
+            VALUES ('katalog', %s, 'adresse', %s, true, 'fertig')
+            ON CONFLICT (quelle, quelle_id) DO UPDATE SET titel = EXCLUDED.titel
+            RETURNING id
+        """, (f"adresse:{adr}", adr)).fetchone()[0]
+        kanten += [(mid, aid, art, "Mail-Kopf") for mid, art in mails]
+        for kid in kontakt_mail.get(adr, ()):
+            kanten.append((aid, kid, "ist", "E-Mail-Adresse steht beim Kontakt"))
+            n_adr_kontakt += 1
+    print(f"Mails: {len(adressen)} Adressen, {n_adr_kontakt} davon bei Kontakten, {n_anhang} Anhänge in Paperless")
+
     cur.execute("CREATE TEMP TABLE soll (von_id bigint, zu_id bigint, art text, begruendung text) ON COMMIT DROP")
-    cur.executemany("INSERT INTO soll VALUES (%s, %s, %s, %s)", kanten)
+    with cur.copy("COPY soll FROM STDIN") as cp:
+        for k in kanten:
+            cp.write_row(k)
+    # Mails desselben Gmail-Verlaufs: jede spätere zeigt auf die vorige
+    n_folgt = cur.execute("""
+        INSERT INTO soll
+        SELECT id, vorher, 'folgt', 'gleicher Gmail-Verlauf' FROM (
+            SELECT id, lag(id) OVER (PARTITION BY meta->>'thread' ORDER BY zeitstempel NULLS FIRST, id) AS vorher
+            FROM eintrag WHERE typ = 'mail' AND meta->>'thread' IS NOT NULL) x
+        WHERE vorher IS NOT NULL
+    """).rowcount
+    print(f"Mails: {n_folgt} Verknüpfungen innerhalb von Verläufen")
+    cur.execute("CREATE INDEX ON soll (von_id)")
+    cur.execute("ANALYZE soll")
     cur.execute("""
         INSERT INTO soll
         SELECT a.id, b.id, 'aehnlich', 'Ähnlichkeit ' || round((1 - (a.embedding <=> b.embedding))::numeric, 2)
@@ -140,3 +221,6 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
         print(f"  {art}: {n}")
     if unbekannt:
         print("Noch nicht eingeordnete Tags (worker_tags.py laufen lassen):", ", ".join(sorted(unbekannt)))
+    if TROCKEN:
+        conn.rollback()
+        print("Trockenlauf: nichts gespeichert.")

@@ -123,6 +123,7 @@ CREATE TABLE public.eintrag (
     geaendert_am timestamp with time zone DEFAULT now() NOT NULL,
     embedding public.vector(1024),
     felder jsonb,
+    meta jsonb,
     CONSTRAINT eintrag_status_check CHECK ((status = ANY (ARRAY['neu'::text, 'in_arbeit'::text, 'fertig'::text, 'fehler'::text])))
 );
 

@@ -8,6 +8,7 @@ const TYPEN = {
   fototag: { name: "Fototag", farbe: "#c9a227" },
   absender: { name: "Absender", farbe: "#c4485a" },
   vorgang: { name: "Vorgang", farbe: "#3a9fb3" },
+  adresse: { name: "Adresse", farbe: "#7d8597" },
 };
 const typ = (t) => TYPEN[t] || { name: t || "?", farbe: "#8a93a3" };
 const QUELLE = { paperless: "Paperless", gmail: "Gmail", immich: "Immich", radicale: "Radicale", katalog: "Katalog" };

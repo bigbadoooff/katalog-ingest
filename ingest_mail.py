@@ -15,6 +15,7 @@ import os, re, sys, base64, imaplib, argparse, collections, datetime, html, emai
 from html.parser import HTMLParser
 from urllib.parse import quote
 import psycopg
+from psycopg.types.json import Jsonb
 
 HOST = os.environ.get("MAIL_IMAP_HOST", "imap.gmail.com")
 MAX_TEXT = 20000          # so viele Zeichen Mailtext je Eintrag
@@ -130,26 +131,27 @@ if typ != "OK":
 uids = M.uid("SEARCH", None, "ALL")[1][0].split()
 print(f"{len(uids)} Mails in {alle}")
 
-# Kennungen und Labels aller Mails (klein, ohne Inhalt)
+# Kennungen, Gesprächsverlauf (Thread) und Labels aller Mails (klein, ohne Inhalt)
 kennung, label_zahl = {}, collections.Counter()
 for i in range(0, len(uids), BATCH_KOPF):
     teil = b",".join(uids[i:i + BATCH_KOPF])
-    for antwort in M.uid("FETCH", teil, "(X-GM-MSGID X-GM-LABELS)")[1]:
+    for antwort in M.uid("FETCH", teil, "(X-GM-MSGID X-GM-THRID X-GM-LABELS)")[1]:
         z = antwort if isinstance(antwort, bytes) else antwort[0]
         u, g = re.search(rb"UID (\d+)", z), re.search(rb"X-GM-MSGID (\d+)", z)
+        f = re.search(rb"X-GM-THRID (\d+)", z)
         if u and g:
             ls = labels_aus(z)
-            kennung[u.group(1)] = (g.group(1).decode(), ls)
+            kennung[u.group(1)] = (g.group(1).decode(), ls, f.group(1).decode() if f else None)
             label_zahl.update(ls)
 if len(kennung) != len(uids):
     sys.exit(f"Nur {len(kennung)} von {len(uids)} Kennungen gelesen, Abbruch ohne Änderung")
 
 with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
     vorhanden = {r[0] for r in cur.execute("SELECT quelle_id FROM eintrag WHERE quelle = 'gmail'").fetchall()}
-    ausgelassen = {u for u, (_, ls) in kennung.items() if ohne & {l.lower() for l in ls}}
+    ausgelassen = {u for u, (_, ls, _) in kennung.items() if ohne & {l.lower() for l in ls}}
     neu = [u for u in sorted(kennung, key=int, reverse=True)
            if kennung[u][0] not in vorhanden and u not in ausgelassen]
-    gmail_ids = {g for g, _ in kennung.values()}
+    gmail_ids = {k[0] for k in kennung.values()}
     weg_ids = sorted(vorhanden - gmail_ids)
     weg_label = sorted({kennung[u][0] for u in ausgelassen} & vorhanden)
 
@@ -173,7 +175,7 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
             u = re.search(rb"UID (\d+)", antwort[0])
             if not u or u.group(1) not in kennung:
                 continue
-            gid, ls = kennung[u.group(1)]
+            gid, ls, faden = kennung[u.group(1)]
             msg = email.message_from_bytes(antwort[1], policy=email.policy.default)
             try:
                 datum = email.utils.parsedate_to_datetime(kopf(msg, "Date"))
@@ -193,26 +195,38 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
                     if mid else "https://mail.google.com/mail/u/0/#all")
             tags = [f"label:{l}" for l in ls]
             cur.execute("""
-                INSERT INTO eintrag (quelle, quelle_id, typ, titel, inhalt_auszug, zeitstempel, link, tags, geaendert_am)
-                VALUES ('gmail', %s, 'mail', %s, %s, %s, %s, %s, coalesce(%s, now()))
+                INSERT INTO eintrag (quelle, quelle_id, typ, titel, inhalt_auszug, zeitstempel, link, tags,
+                                     geaendert_am, meta)
+                VALUES ('gmail', %s, 'mail', %s, %s, %s, %s, %s, coalesce(%s, now()), %s)
                 ON CONFLICT (quelle, quelle_id) DO NOTHING
-            """, (gid, betreff[:300], text.replace("\x00", ""), datum, link, tags, datum))
+            """, (gid, betreff[:300], text.replace("\x00", ""), datum, link, tags, datum,
+                  Jsonb({"thread": faden, "anhaenge": anh})))
             n += 1
         conn.commit()
         print(f"  {n} von {min(len(neu), args.limit or len(neu))} eingelesen")
 
     # Labels bereits eingelesener Mails nachziehen; geänderte Labels heißt neu einbetten
     geaendert = 0
-    for gid, ls in kennung.values():
+    for gid, ls, _ in kennung.values():
         if gid in vorhanden:
             geaendert += cur.execute("""
                 UPDATE eintrag SET tags = %s, status = 'neu'
                 WHERE quelle = 'gmail' AND quelle_id = %s AND tags IS DISTINCT FROM %s
             """, ([f"label:{l}" for l in ls], gid, [f"label:{l}" for l in ls])).rowcount
+    # Thread-Kennung nachtragen (Mails von vor dem Feld meta) und aktuell halten
+    cur.execute("CREATE TEMP TABLE gm (gid text, faden text) ON COMMIT DROP")
+    with cur.copy("COPY gm FROM STDIN") as cp:
+        for gid, _, faden in kennung.values():
+            cp.write_row((gid, faden))
+    faeden = cur.execute("""
+        UPDATE eintrag e SET meta = coalesce(e.meta, '{}') || jsonb_build_object('thread', gm.faden)
+        FROM gm WHERE e.quelle = 'gmail' AND e.quelle_id = gm.gid
+          AND e.meta->>'thread' IS DISTINCT FROM gm.faden
+    """).rowcount
     # In Gmail gelöschte und per Label ausgeschlossene Mails entfernen
     entfernt = cur.execute("DELETE FROM eintrag WHERE quelle = 'gmail' AND quelle_id = ANY(%s)",
                            (weg_ids + weg_label,)).rowcount
-print(f"{n} Mails neu, {geaendert} mit geänderten Labels, {entfernt} entfernt "
+print(f"{n} Mails neu, {geaendert} mit geänderten Labels, {faeden} mit Thread nachgetragen, {entfernt} entfernt "
       f"({len(weg_ids)} in Gmail gelöscht, {len(weg_label)} per Label ausgeschlossen), "
       f"noch offen: {max(0, len(neu) - n)}")
 M.logout()

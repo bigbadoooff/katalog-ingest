@@ -15,6 +15,7 @@ worker_zusammenfassung
 worker_felder
 worker_tags
 verknuepfe
+worker_adressen
 worker_personen
 worker_kontakte
 sync_geburtstage

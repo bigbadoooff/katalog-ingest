@@ -1,4 +1,5 @@
 import os, requests, psycopg
+from psycopg.types.json import Jsonb
 
 URL = os.environ["PAPERLESS_URL"].rstrip("/")
 PUB = os.environ["PAPERLESS_PUBLIC_URL"].rstrip("/")
@@ -36,14 +37,15 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
             t.append("art:" + dtyp[d["document_type"]])
         cur.execute("""
             INSERT INTO eintrag (quelle, quelle_id, typ, titel, inhalt_auszug,
-                                 zeitstempel, link, tags, geaendert_am)
-            VALUES ('paperless', %s, 'dokument', %s, %s, %s, %s, %s, %s)
+                                 zeitstempel, link, tags, geaendert_am, meta)
+            VALUES ('paperless', %s, 'dokument', %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (quelle, quelle_id) DO UPDATE SET
                 titel = EXCLUDED.titel,
                 inhalt_auszug = EXCLUDED.inhalt_auszug,
                 tags = EXCLUDED.tags,
                 zeitstempel = EXCLUDED.zeitstempel,
                 link = EXCLUDED.link,
+                meta = EXCLUDED.meta,
                 status = CASE WHEN eintrag.geaendert_am < EXCLUDED.geaendert_am
                               THEN 'neu' ELSE eintrag.status END,
                 zusammenfassung = CASE WHEN eintrag.geaendert_am < EXCLUDED.geaendert_am
@@ -53,7 +55,9 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
                 geaendert_am = EXCLUDED.geaendert_am
         """, (str(d["id"]), d["title"], (d.get("content") or ""),
               d.get("created"), f"{PUB}/documents/{d['id']}/details", t,
-              d.get("modified")))
+              d.get("modified"),
+              # Dateiname und Eingangsdatum: verknuepfe.py findet darüber die Mail, die das Dokument als Anhang brachte
+              Jsonb({"datei": d.get("original_file_name"), "hinzugefuegt": d.get("added")})))
         n += 1
     # In Paperless gelöschte Dokumente auch im Katalog entfernen (Abschnitte und Beziehungen per CASCADE).
     # Kommt gar nichts zurück, ist eher die API gestört als alles gelöscht: dann nichts anfassen.
