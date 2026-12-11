@@ -9,9 +9,11 @@ const TYPEN = {
   absender: { name: "Absender", farbe: "#c4485a" },
   vorgang: { name: "Vorgang", farbe: "#3a9fb3" },
   adresse: { name: "Adresse", farbe: "#7d8597" },
+  vertrag: { name: "Vertrag", farbe: "#b5651d" },
+  buchung: { name: "Buchung", farbe: "#5a8f29" },
 };
 const typ = (t) => TYPEN[t] || { name: t || "?", farbe: "#8a93a3" };
-const QUELLE = { paperless: "Paperless", gmail: "Gmail", immich: "Immich", radicale: "Radicale", katalog: "Katalog" };
+const QUELLE = { paperless: "Paperless", gmail: "Gmail", immich: "Immich", radicale: "Radicale", katalog: "Katalog", gnucash: "GnuCash" };
 const $ = (s) => document.querySelector(s);
 
 function esc(s) {
@@ -207,10 +209,12 @@ async function oeffne(id, graphNeu = true) {
 }
 
 const FELDNAMEN = { art: "Art", absender: "Absender", empfaenger: "Empfänger", datum: "Datum", betreff: "Betreff",
-  betrag: "Betrag", faellig_am: "Fällig am", nummern: "Nummern", fristen: "Fristen" };
+  betrag: "Betrag", faellig_am: "Fällig am", nummern: "Nummern", fristen: "Fristen",
+  partner: "Partner", intervall: "Intervall", seit: "Seit", zuletzt: "Zuletzt", anzahl: "Zahlungen", aktiv: "Läuft",
+  summe_12_monate: "Letzte 12 Monate", konto: "Konto" };
 function feldWert(k, v) {
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length)) return null;
-  if (k === "betrag" && typeof v === "number") return v.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+  if ((k === "betrag" || k === "summe_12_monate") && typeof v === "number") return v.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
   if (k === "nummern") return v.map((x) => `${esc(x.bezeichnung)}: <b>${esc(x.wert)}</b>`).join("<br>");
   if (k === "fristen") return v.map((x) => `${esc(x.datum)} – ${esc(x.was)}`).join("<br>");
   if (Array.isArray(v)) return v.map((x) => esc(typeof x === "object" ? JSON.stringify(x) : x)).join(", ");

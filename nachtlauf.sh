@@ -10,6 +10,8 @@ ingest_paperless
 ingest_radicale
 ingest_immich
 ingest_mail
+ingest_gnucash
+worker_vertraege
 worker_abschnitte
 worker_zusammenfassung
 worker_felder
@@ -53,6 +55,7 @@ mkdir -p logs
 LOG="logs/nachtlauf-$(date +%Y%m%d-%H%M%S).log"
 docker run --rm --network host --env-file .env -v "$PWD":/app -w /app \
     -v /opt/stacks/radicale/data/collections/collection-root/martin:/radicale:ro \
+    -v "$HOME/finanzen":/finanzen:ro \
     python:3.12-slim bash /app/nachtlauf.sh --im-container 2>&1 | tee "$LOG"
 status=${PIPESTATUS[0]}
 echo "Protokoll: $LOG"

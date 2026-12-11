@@ -11,7 +11,7 @@ FUELLWOERTER = {"med", "prof", "dipl", "praxis", "zahnarztpraxis", "kinderarzt",
                 "gmbh", "und", "der", "die", "das", "von"}
 AEHNLICH_AB = 0.75
 ARTEN = ("von", "betrifft", "gehoert_zu", "aehnlich", "ist", "erwaehnt", "zeigt", "selber_tag",
-         "an", "anhang", "folgt")
+         "an", "anhang", "folgt", "zahlung")
 # Mail-Anhang und Paperless-Dokument gehören zusammen, wenn der Dateiname gleich ist und das Dokument
 # kurz nach der Mail in Paperless kam oder sein Datum nah an der Mail liegt
 ANHANG_EINGANG, ANHANG_DATUM = timedelta(days=7), timedelta(days=14)
@@ -174,6 +174,15 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
         WHERE vorher IS NOT NULL
     """).rowcount
     print(f"Mails: {n_folgt} Verknüpfungen innerhalb von Verläufen")
+    # GnuCash: Buchung -> Vertrag, die Zuordnung hat worker_vertraege.py in meta.buchungen festgehalten
+    n_zahlung = cur.execute("""
+        INSERT INTO soll
+        SELECT b.id, v.id, 'zahlung', 'Buchung gehört zum Vertrag'
+        FROM eintrag v CROSS JOIN jsonb_array_elements_text(v.meta->'buchungen') q(qid)
+        JOIN eintrag b ON b.quelle = 'gnucash' AND b.typ = 'buchung' AND b.quelle_id = q.qid
+        WHERE v.quelle = 'gnucash' AND v.typ = 'vertrag'
+    """).rowcount
+    print(f"GnuCash: {n_zahlung} Buchungen an Verträgen")
     cur.execute("CREATE INDEX ON soll (von_id)")
     cur.execute("ANALYZE soll")
     cur.execute("""

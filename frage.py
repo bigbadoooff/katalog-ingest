@@ -10,7 +10,8 @@ MAX_VERWANDT = 6
 MAX_PERSONEN = 3
 MAX_FOTOTAGE = 8
 MAX_PERSONEN_DOKUMENTE = 3
-ART = {"dokument": "Dokument", "fototag": "Fototag", "person": "Person", "kontakt": "Kontakt", "mail": "Mail"}
+ART = {"dokument": "Dokument", "fototag": "Fototag", "person": "Person", "kontakt": "Kontakt", "mail": "Mail",
+       "buchung": "Buchung", "vertrag": "Vertrag"}
 
 args = sys.argv[1:]
 DEBUG = "--debug" in args

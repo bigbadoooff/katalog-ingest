@@ -33,7 +33,8 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 
 | Schritt | Skript | Ollama |
 |---|---|---|
-| 1. Einlesen | `ingest_paperless.py`, `ingest_radicale.py`, `ingest_immich.py` (Personen und Fototage der letzten 10 Jahre), `ingest_mail.py` (Gmail per IMAP, nur lesend, alle neuen Mails) | – |
+| 1. Einlesen | `ingest_paperless.py`, `ingest_radicale.py`, `ingest_immich.py` (Personen und Fototage der letzten 10 Jahre), `ingest_mail.py` (Gmail per IMAP, nur lesend, alle neuen Mails), `ingest_gnucash.py` (Buchungen aus GnuCash, nur lesend) | – |
+| 1b. Verträge aus den Buchungen ableiten | `worker_vertraege.py` | gemma3 |
 | 2. Abschnitte und Embeddings | `worker_abschnitte.py` | bge-m3 |
 | 3. Zusammenfassung (nur Dokumente) | `worker_zusammenfassung.py` | gemma3 |
 | 4. Feste Felder wie Art, Absender, Betrag, Nummern, Fristen (im Nachtlauf ohne Dokumente mit Tag `Neu`) | `worker_felder.py --ohne-tag Neu` | gemma3 |
@@ -56,6 +57,8 @@ Mails werden so verknüpft:
 - Mail → Paperless-Dokument (`anhang`), wenn ein Anhang denselben Namen hat wie die Originaldatei in Paperless und das Dokument höchstens 7 Tage nach der Mail in Paperless kam oder sein Datum höchstens 14 Tage von der Mail abweicht.
 - Mail → vorige Mail im selben Gmail-Verlauf (`folgt`).
 - Adresse → Absender (`ist`) entscheidet `worker_adressen.py`: Kandidaten sind Adressen, die ein Wort mit dem Namen des Absenders teilen, höchstens 25 je Absender. Das Modell wählt die passenden aus, sie werden Vorschläge. Jedes Paar wird nur einmal gefragt. `--trockenlauf` zeigt die Kandidaten.
+
+GnuCash: Der Architekt legt eine Kopie seiner GnuCash-Datei in `~/finanzen/` auf jarvis ab (genau eine `*.gnucash`, Sicherungen von GnuCash mit Zeitstempel im Namen zählen nicht; oder `GNUCASH_DATEI` setzen). Der Ordner wird nur lesend als `/finanzen` eingebunden. `ingest_gnucash.py` erkennt XML (gepackt oder nicht) und SQLite, nimmt jede Buchung als Eintrag `buchung` auf und lässt Vorlagen geplanter Buchungen weg. Was in der Datei nicht mehr steht, verschwindet auch aus dem Katalog. `worker_vertraege.py` bildet Gruppen aus Buchungen mit demselben Gegenkonto und derselben Beschreibung ohne Ziffern; Gruppen mit mindestens 3 Buchungen in 3 Monaten fragt es das Modell: Vertrag ja oder nein, Bezeichnung, Partner, Art und Intervall. Jede Gruppe wird einmal gefragt (Tabelle `vertrag_pruefung`, `--neu-pruefen` fragt alle neu). Letzte Zahlung, Anzahl, Summe der letzten 12 Monate und ob der Vertrag noch läuft (letzte Zahlung höchstens zwei Intervalle vor der neuesten Buchung der Datei) rechnet es bei jedem Lauf neu. Beide Skripte geben nur Zahlen aus, keine Namen oder Beträge. Claude sieht die Finanzdatei nicht an; Tests laufen mit erfundenen Daten in einer Wegwerf-Datenbank.
 
 `immich_featured_face.py` wählt für jede Person das schärfste Gesichtsfoto als Vorschaubild. Ohne `--apply` macht es nur einen Trockenlauf. Am besten läuft es vor `sync_fotos.py`.
 
@@ -107,15 +110,17 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 
 - `eintrag`: Dokumente, Kontakte, Immich-Personen, Fototage (ein Eintrag je Tag mit Orten, Personen und Bildbeschreibungen) und Knoten (Absender, Personen, Vorgänge) mit `zusammenfassung`, `felder` (jsonb) und `embedding`
 - Mails (`typ = 'mail'`, `quelle = 'gmail'`): Kopfzeilen und Text, von Anhängen nur die Namen; Gmail-Labels als Tags `label:…`. Zusammenfassung und Felder gibt es für Mails bisher nicht.
-- `eintrag.meta` (jsonb): Angaben aus der Quelle, die nur zum Verknüpfen dienen. Bei Mails `thread` (Gmail-Verlauf) und `anhaenge`, bei Dokumenten `datei` (Originaldateiname) und `hinzugefuegt`.
+- Buchungen und Verträge (`quelle = 'gnucash'`, `typ = 'buchung'` bzw. `'vertrag'`): Verträge haben `felder` (Art, Partner, Intervall, Betrag, seit, zuletzt, Anzahl, läuft, Summe 12 Monate, Konto). In der Oberfläche sind sie wie alle Einträge sichtbar, also für jeden im Heimnetz (Entscheidung des Architekten).
+- `vertrag_pruefung`: die Entscheidung des Modells je Buchungsgruppe
+- `eintrag.meta` (jsonb): Angaben aus der Quelle, die nur zum Verknüpfen dienen. Bei Mails `thread` (Gmail-Verlauf) und `anhaenge`, bei Dokumenten `datei` (Originaldateiname) und `hinzugefuegt`, bei Buchungen Gegenkonto, Betrag und alle Teile, bei Verträgen die zugehörigen Buchungen.
 - `abschnitt`: Textstücke mit Embedding und Volltextindex (`tsv`, berechnet, deutsch) für `frage.py`
-- `beziehung`: Verknüpfungen (von, betrifft, gehoert_zu, aehnlich, ist, erwaehnt, zeigt = Fototag → Person, selber_tag = Dokument → Fototag am Dokumentdatum, an = Mail → Empfängeradresse, anhang = Mail → Dokument, folgt = Mail → vorige Mail im Verlauf). `ableitung = true` heißt berechnet, `false` heißt vom Architekten bestätigt.
+- `beziehung`: Verknüpfungen (von, betrifft, gehoert_zu, aehnlich, ist, erwaehnt, zeigt = Fototag → Person, selber_tag = Dokument → Fototag am Dokumentdatum, an = Mail → Empfängeradresse, anhang = Mail → Dokument, folgt = Mail → vorige Mail im Verlauf, zahlung = Buchung → Vertrag). `ableitung = true` heißt berechnet, `false` heißt vom Architekten bestätigt.
 - `vorschlag`: offene, übernommene und verworfene Vorschläge
 - `tag_klasse`: die Einordnung der Tags durch das Modell. Mit `quelle = 'manuell'` lässt sich eine Einordnung von Hand festlegen, die das Modell nie überschreibt.
 
 ## .env
 
-`MAIL_USER`, `MAIL_PASSWORD` (Gmail-App-Passwort), `PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`
+`MAIL_USER`, `MAIL_PASSWORD` (Gmail-App-Passwort), `PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`; optional `GNUCASH_DATEI`, `VERTRAEGE_MODELL`, `ADRESSEN_MODELL`
 
 Die Datei wird nie eingecheckt.
 
