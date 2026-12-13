@@ -13,12 +13,13 @@ Aufruf:
   python worker_vertraege.py --limit N       höchstens N Kandidaten fragen
   python worker_vertraege.py --neu-pruefen   alle Entscheidungen verwerfen und neu fragen
 """
-import os, re, sys, json, hashlib, argparse, statistics, datetime, requests, psycopg
+import os, re, sys, json, time, hashlib, argparse, statistics, datetime, requests, psycopg
 from psycopg.types.json import Jsonb
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 MODELL = os.environ.get("VERTRAEGE_MODELL", "gemma3:12b")
 MIN_BUCHUNGEN, MIN_MONATE, ZEIGEN = 3, 3, 12
+MAX_FEHLER_FOLGE = 3
 ARTEN = ["Versicherung", "Energie und Wasser", "Telefon und Internet", "Abo und Mitgliedschaft",
          "Miete und Wohnen", "Kredit und Finanzierung", "Sparen und Anlage", "Steuern und Abgaben",
          "Gehalt und Einkommen", "Sonstiges"]
@@ -96,7 +97,7 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
     if args.trockenlauf:
         sys.exit(0)
 
-    gefragt = 0
+    gefragt, fehler_folge = 0, 0
     if offen:
         try:
             requests.get(OLLAMA, timeout=5)
@@ -106,12 +107,25 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
             erreichbar = False
         for key in (offen[:args.limit] if args.limit else offen) if erreichbar else []:
             liste, stat = kandidaten[key]
-            try:
-                e = frage_modell(key.split("|")[0], stat, [(d, b, t) for d, b, t, _ in liste[:ZEIGEN]])
-            except Exception as ex:
-                # Keine Einzelheiten ausgeben: die Meldung könnte Buchungstext enthalten
-                print(f"Fehler beim Modell ({type(ex).__name__}), Abbruch; der Rest folgt im nächsten Lauf.")
-                break
+            e = None
+            for versuch in (1, 2):
+                try:
+                    e = frage_modell(key.split("|")[0], stat, [(d, b, t) for d, b, t, _ in liste[:ZEIGEN]])
+                    break
+                except Exception as ex:
+                    # Nur Fehlerart und Statuscode ausgeben: die Meldung könnte Buchungstext enthalten
+                    code = getattr(getattr(ex, "response", None), "status_code", "")
+                    print(f"Fehler beim Modell ({type(ex).__name__} {code}), Versuch {versuch}")
+                    if isinstance(ex, (requests.ConnectionError, requests.Timeout)):
+                        break
+                    time.sleep(30)   # z. B. 500: Ollama-Prozess abgestürzt, lädt das Modell neu
+            if e is None:
+                fehler_folge += 1
+                if fehler_folge >= MAX_FEHLER_FOLGE:
+                    print(f"{fehler_folge} Fehler in Folge, Abbruch; der Rest folgt im nächsten Lauf.")
+                    break
+                continue
+            fehler_folge = 0
             cur.execute("INSERT INTO vertrag_pruefung (gruppe, ergebnis, modell) VALUES (%s, %s, %s)",
                         (key, Jsonb(e), MODELL))
             entschieden[key] = e
