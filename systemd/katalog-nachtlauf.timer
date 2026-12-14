@@ -1,0 +1,10 @@
+[Unit]
+Description=KI-Katalog: Gesamtlauf jeden Abend um 22:00
+
+[Timer]
+OnCalendar=*-*-* 22:00:00 Europe/Berlin
+# Verpasste Läufe nicht nachholen (sonst Start beim Hochfahren, ggf. tagsüber)
+Persistent=false
+
+[Install]
+WantedBy=timers.target

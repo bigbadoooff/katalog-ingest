@@ -2,7 +2,8 @@
 # Gesamtlauf: alle Schritte in fester Reihenfolge, in einem Wegwerf-Container.
 # Schreibt nie in eine Quelle. Was dorthin soll, bleibt als Vorschlag liegen bis
 # "vorschlaege.py ja/nein". Ist der PC aus, überspringen die Ollama-Worker ihren Teil.
-# Noch ohne Timer: Start von Hand mit ./nachtlauf.sh, Protokoll unter logs/.
+# Start jeden Abend 22:00 per systemd-User-Timer (systemd/), von Hand mit ./nachtlauf.sh.
+# Protokoll unter logs/.
 set -u
 
 SCHRITTE="

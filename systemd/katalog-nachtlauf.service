@@ -1,0 +1,10 @@
+[Unit]
+Description=KI-Katalog: Gesamtlauf (Einlesen, Worker, Verknüpfen)
+
+[Service]
+Type=oneshot
+ExecStart=%h/katalog-ingest/nachtlauf.sh
+# Das Protokoll steht in logs/, nicht im Journal
+StandardOutput=null
+TimeoutStartSec=20h
+Nice=10
