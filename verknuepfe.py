@@ -11,7 +11,7 @@ FUELLWOERTER = {"med", "prof", "dipl", "praxis", "zahnarztpraxis", "kinderarzt",
                 "gmbh", "und", "der", "die", "das", "von"}
 AEHNLICH_AB = 0.75
 ARTEN = ("von", "betrifft", "gehoert_zu", "aehnlich", "ist", "erwaehnt", "zeigt", "selber_tag",
-         "an", "anhang", "folgt", "zahlung")
+         "an", "anhang", "folgt", "zahlung", "beleg")
 # Mail-Anhang und Paperless-Dokument gehören zusammen, wenn der Dateiname gleich ist und das Dokument
 # kurz nach der Mail in Paperless kam oder sein Datum nah an der Mail liegt
 ANHANG_EINGANG, ANHANG_DATUM = timedelta(days=7), timedelta(days=14)
@@ -183,6 +183,17 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
         WHERE v.quelle = 'gnucash' AND v.typ = 'vertrag'
     """).rowcount
     print(f"GnuCash: {n_zahlung} Buchungen an Verträgen")
+    # Dokument -> Vertrag, entschieden vom lokalen Modell (worker_vertragsdokumente.py)
+    n_beleg = 0
+    if cur.execute("SELECT to_regclass('vertrag_dokument')").fetchone()[0]:
+        n_beleg = cur.execute("""
+            INSERT INTO soll
+            SELECT vd.dokument_id, v.id, 'beleg', coalesce(vd.begruendung, 'gehört zum Vertrag')
+            FROM vertrag_dokument vd
+            JOIN eintrag v ON v.quelle = 'gnucash' AND v.typ = 'vertrag' AND v.quelle_id = vd.vertrag
+            WHERE vd.gehoert
+        """).rowcount
+    print(f"Verträge: {n_beleg} Dokumente zugeordnet")
     cur.execute("CREATE INDEX ON soll (von_id)")
     cur.execute("ANALYZE soll")
     cur.execute("""

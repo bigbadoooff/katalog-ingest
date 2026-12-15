@@ -17,6 +17,7 @@ worker_abschnitte
 worker_zusammenfassung
 worker_felder
 worker_tags
+worker_vertragsdokumente
 verknuepfe
 worker_adressen
 worker_personen
