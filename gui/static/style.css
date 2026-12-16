@@ -127,3 +127,8 @@ table.zahlen td.n { text-align: right; font-variant-numeric: tabular-nums; }
   main { grid-template-columns: 320px 1fr; }
   #rechts { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--rand); max-height: 45vh; }
 }
+
+/* Läufe */
+#laufliste .zeile { flex-wrap: wrap; }
+#laufliste li.gruppe h3 { margin: .8rem 0 .2rem; font-size: .95rem; }
+#laufliste li.gruppe { border: none; background: none; cursor: default; }

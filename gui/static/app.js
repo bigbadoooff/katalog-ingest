@@ -276,11 +276,12 @@ function zeigeDetail(e) {
 
 /* ---------- Vorschläge ---------- */
 function vorschlagZeile(v) {
-  const schreibtExtern = v.art === "geburtstag_immich" || v.art === "foto_kontakt";
+  const ZIEL = { geburtstag_immich: "Immich", foto_kontakt: "Radicale", paperless_tags: "Paperless" };
+  const schreibtExtern = v.art in ZIEL;
   return `<li class="vorschlag" data-vid="${v.id}" data-extern="${schreibtExtern ? 1 : 0}">
     <div class="titel">${esc(v.kopf)}</div>
     <div class="auszug">${esc(v.grund || "")}</div>
-    <div class="meta">#${v.id} · ${esc(v.art)}${schreibtExtern ? " · schreibt in " + (v.art === "foto_kontakt" ? "Radicale" : "Immich") : ""}
+    <div class="meta">#${v.id} · ${esc(v.art)}${schreibtExtern ? " · schreibt in " + ZIEL[v.art] : ""}
       ${v.von ? ` · <a class="link" data-id="${v.von}">von</a>` : ""}${v.zu ? ` · <a class="link" data-id="${v.zu}">zu</a>` : ""}</div>
     <div class="knoepfe"><button class="gut" data-aktion="ja">Übernehmen</button><button class="schlecht" data-aktion="nein">Verwerfen</button></div>
     <div class="ergebnis"></div>
@@ -366,12 +367,17 @@ async function ladeFristen() {
 $("#fristtage").addEventListener("change", ladeFristen);
 
 /* ---------- Läufe ---------- */
-const OPTIONSNAMEN = { trockenlauf: "nur zählen (Trockenlauf)" };
+const OPTIONSNAMEN = {
+  trockenlauf: "nur zählen (Trockenlauf)",
+  probe10: "nur 10 Dokumente (Probe)",
+  mit_neu: "auch Dokumente mit Tag „Neu“",
+  nochmal: "fehlerhafte Einträge erneut versuchen",
+};
 let laufTimer = null;
 
 function zeigeLauf(l) {
   const laeuft = !!(l && l.laeuft);
-  document.querySelectorAll("#laufliste button.starten").forEach((b) => (b.disabled = laeuft));
+  document.querySelectorAll("#laufliste button.starten").forEach((b) => (b.disabled = laeuft || b.dataset.fehlt === "1"));
   if (!l || !l.name) {
     $("#laufkopf").textContent = "";
     $("#laufausgabe").textContent = "";
@@ -399,13 +405,19 @@ function beobachteLauf(laeuft) {
 
 async function ladeLaeufe() {
   const d = await holen("/api/laeufe");
-  $("#laufliste").innerHTML = d.liste.map((w) => `
-    <li data-name="${esc(w.name)}"><b>${esc(w.titel)}</b> <code>${esc(w.name)}.py</code>
-      <p class="hinweis">${esc(w.text)}</p>
+  let gruppe = null;
+  $("#laufliste").innerHTML = d.liste.map((w) => {
+    const kopf = w.gruppe !== gruppe ? `<li class="gruppe"><h3>${esc(w.gruppe)}</h3></li>` : "";
+    gruppe = w.gruppe;
+    const fehlt = (w.fehlt || []).length > 0;
+    return `${kopf}
+    <li data-name="${esc(w.name)}"><b>${esc(w.titel)}</b> <code>${esc(w.name === "gesamtlauf" ? "nachtlauf.sh" : w.name + ".py")}</code>
+      <p class="hinweis">${esc(w.text)}${fehlt ? ` <b>Nicht startbar: Ordner ${esc(w.fehlt.join(", "))} ist in der Oberfläche nicht eingebunden.</b>` : ""}</p>
       <div class="zeile">
         ${w.optionen.map((o) => `<label><input type="checkbox" value="${esc(o)}"> ${esc(OPTIONSNAMEN[o] || o)}</label>`).join("")}
-        <button type="button" class="starten haupt">Starten</button>
-      </div></li>`).join("");
+        <button type="button" class="starten haupt" data-fehlt="${fehlt ? 1 : 0}">Starten</button>
+      </div></li>`;
+  }).join("");
   $("#laufliste").querySelectorAll("button.starten").forEach((b) => b.addEventListener("click", async () => {
     const li = b.closest("li");
     const optionen = [...li.querySelectorAll("input:checked")].map((i) => i.value);

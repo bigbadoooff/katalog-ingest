@@ -213,7 +213,7 @@ def vorschlag_json(vid, art, inhalt):
     except Exception:
         kopf, grund = art, json.dumps(inhalt, ensure_ascii=False)[:300]
     return dict(id=vid, art=art, kopf=kopf, grund=grund,
-                von=inhalt.get("von"), zu=inhalt.get("zu"))
+                von=inhalt.get("von") or inhalt.get("eintrag_id"), zu=inhalt.get("zu"))
 
 @app.get("/api/vorschlaege")
 def vorschlaege():
@@ -243,11 +243,48 @@ def fristen():
 
 # ---------- Worker von Hand starten ----------
 # Nur diese Skripte, nur mit diesen Optionen. Ihre Ausgabe enthält nur Zahlen.
+TROCKEN, PROBE = {"trockenlauf": ["--trockenlauf"]}, {"probe10": ["--limit", "10"]}
+KI = " Braucht das lokale Modell, der PC muss an sein."
+
+def lauf_def(gruppe, titel, text, optionen=None, basis=(), braucht=(), befehl=None):
+    return {"gruppe": gruppe, "titel": titel, "text": text, "optionen": optionen or {},
+            "basis": list(basis), "braucht": list(braucht), "befehl": befehl}
+
+# Reihenfolge wie im Nachtlauf. basis: feste Argumente wie im Nachtlauf, die Option "mit_neu" lässt sie weg.
+# braucht: Ordner, die im Container der Oberfläche eingebunden sein müssen.
 LAEUFE = {
-    "worker_vertragsdokumente": {"titel": "Dokumente den Verträgen zuordnen",
-                                 "text": "Das lokale Modell prüft neue Paare aus Vertrag und Paperless-Dokument "
-                                         "und trägt Treffer direkt ein. Der PC muss an sein.",
-                                 "optionen": {"trockenlauf": ["--trockenlauf"]}},
+    "ingest_paperless": lauf_def("Einlesen", "Paperless einlesen", "Dokumente, Tags, Absender und Typen aus Paperless."),
+    "ingest_radicale": lauf_def("Einlesen", "Kontakte und Kalender einlesen", "Liest die Radicale-Dateien.",
+                               braucht=["/radicale"]),
+    "ingest_immich": lauf_def("Einlesen", "Immich einlesen", "Personen und Fototage der letzten 10 Jahre."),
+    "ingest_mail": lauf_def("Einlesen", "Mails einlesen", "Neue Mails aus Gmail per IMAP, nur lesend.", TROCKEN),
+    "ingest_gnucash": lauf_def("Einlesen", "GnuCash einlesen", "Buchungen aus der GnuCash-Kopie. Ausgabe nur Zahlen.",
+                              TROCKEN, braucht=["/finanzen"]),
+    "worker_vertraege": lauf_def("KI-Worker", "Verträge aus Buchungen ableiten",
+                                "Prüft neue Buchungsgruppen. Ausgabe nur Zahlen." + KI, {**TROCKEN, **PROBE}),
+    "worker_abschnitte": lauf_def("KI-Worker", "Abschnitte und Embeddings", "Macht neue Einträge durchsuchbar (bge-m3)."
+                                 + KI, {"nochmal": ["--nochmal"]}),
+    "worker_zusammenfassung": lauf_def("KI-Worker", "Zusammenfassungen", "Für Dokumente ohne Zusammenfassung." + KI, PROBE),
+    "worker_felder": lauf_def("KI-Worker", "Feste Felder", "Art, Absender, Betrag, Nummern, Fristen." + KI,
+                             {**PROBE, "mit_neu": []}, basis=["--ohne-tag", "Neu"]),
+    "worker_tags": lauf_def("KI-Worker", "Tags einordnen", "Person, Vorgang oder Kategorie." + KI),
+    "worker_paperless_tags": lauf_def("KI-Worker", "Tags für Paperless vorschlagen",
+                                     "Wählt passende vorhandene Tags. Ergebnis sind Vorschläge, erst „Übernehmen“ "
+                                     "schreibt nach Paperless." + KI, {**TROCKEN, **PROBE, "mit_neu": ["--mit-neu"]}),
+    "worker_vertragsdokumente": lauf_def("KI-Worker", "Dokumente den Verträgen zuordnen",
+                                        "Prüft neue Paare aus Vertrag und Dokument, trägt Treffer direkt ein." + KI,
+                                        {**TROCKEN, **PROBE}),
+    "worker_adressen": lauf_def("KI-Worker", "Mail-Adressen den Absendern zuordnen", "Ergebnis sind Vorschläge." + KI,
+                               {**TROCKEN, **PROBE}),
+    "worker_personen": lauf_def("KI-Worker", "Personen-Tags mit Immich abgleichen", "Ergebnis sind Vorschläge." + KI),
+    "worker_kontakte": lauf_def("KI-Worker", "Immich-Personen mit Kontakten abgleichen", "Ergebnis sind Vorschläge." + KI,
+                               PROBE),
+    "verknuepfe": lauf_def("Verknüpfen und Abgleich", "Verknüpfen", "Baut alle berechneten Beziehungen neu.", TROCKEN),
+    "sync_geburtstage": lauf_def("Verknüpfen und Abgleich", "Geburtstage Kontakt → Immich", "Ergebnis sind Vorschläge."),
+    "sync_fotos": lauf_def("Verknüpfen und Abgleich", "Fotos Immich → Kontakt", "Ergebnis sind Vorschläge.",
+                          braucht=["/radicale"]),
+    "gesamtlauf": lauf_def("Gesamt", "Gesamtlauf", "Alle Schritte nacheinander wie im Nachtlauf, mit Vorschlägen und "
+                          "Fristen am Ende. Dauert je nach Menge lange.", befehl=["bash", "nachtlauf.sh", "--im-container"]),
 }
 # Dieselbe Sperre wie nachtlauf.sh: nie zwei Läufe gleichzeitig
 SPERRE = os.path.join(WURZEL, "logs", ".katalog-lauf.lock")
@@ -258,11 +295,11 @@ lauf_sperre = threading.Lock()
 def lauf_json():
     return {**lauf, "ausgabe": list(lauf.get("ausgabe") or [])}
 
-def lauf_ausfuehren(name, argumente, fd, log):
+def lauf_ausfuehren(befehl, fd, log):
     code = None
     try:
         with open(log, "w", encoding="utf-8") as f:
-            proc = subprocess.Popen([sys.executable, "-u", f"{name}.py", *argumente], cwd=WURZEL, text=True,
+            proc = subprocess.Popen(befehl, cwd=WURZEL, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             for zeile in proc.stdout:
                 f.write(zeile)
@@ -281,7 +318,9 @@ def lauf_ausfuehren(name, argumente, fd, log):
 
 @app.get("/api/laeufe")
 def laeufe():
-    return jsonify(liste=[dict(name=n, titel=l["titel"], text=l["text"], optionen=list(l["optionen"]))
+    return jsonify(liste=[dict(name=n, gruppe=l["gruppe"], titel=l["titel"], text=l["text"],
+                               optionen=list(l["optionen"]),
+                               fehlt=[p for p in l["braucht"] if not os.path.isdir(p)])
                           for n, l in LAEUFE.items()], lauf=lauf_json())
 
 @app.post("/api/lauf/<name>")
@@ -289,8 +328,14 @@ def lauf_starten(name):
     schreibschutz()
     if name not in LAEUFE:
         abort(404)
-    gewaehlt = (request.get_json(silent=True) or {}).get("optionen") or []
-    argumente = [a for o in gewaehlt if o in LAEUFE[name]["optionen"] for a in LAEUFE[name]["optionen"][o]]
+    l = LAEUFE[name]
+    fehlt = [p for p in l["braucht"] if not os.path.isdir(p)]
+    if fehlt:
+        return jsonify(ok=False, ausgabe=f"Im Container der Oberfläche fehlt der Ordner {', '.join(fehlt)} "
+                                         "(Mount in der Compose-Datei)."), 409
+    gewaehlt = [o for o in (request.get_json(silent=True) or {}).get("optionen") or [] if o in l["optionen"]]
+    argumente = ([] if "mit_neu" in gewaehlt else l["basis"]) + [a for o in gewaehlt for a in l["optionen"][o]]
+    befehl = l["befehl"] or [sys.executable, "-u", f"{name}.py", *argumente]
     with lauf_sperre:
         if lauf.get("laeuft"):
             return jsonify(ok=False, ausgabe=f"Es läuft schon: {LAEUFE[lauf['name']]['titel']}"), 409
@@ -307,7 +352,7 @@ def lauf_starten(name):
         lauf.update(name=name, titel=LAEUFE[name]["titel"], optionen=gewaehlt, laeuft=True, code=None,
                     start=jetzt.isoformat(timespec="seconds"), ende=None, ausgabe=[],
                     log=os.path.relpath(log, WURZEL))
-        threading.Thread(target=lauf_ausfuehren, args=(name, argumente, fd, log), daemon=True).start()
+        threading.Thread(target=lauf_ausfuehren, args=(befehl, fd, log), daemon=True).start()
     return jsonify(ok=True, lauf=lauf_json())
 
 @app.post("/api/frage")

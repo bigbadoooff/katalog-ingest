@@ -41,6 +41,7 @@ Ist der PC aus, brechen die Ollama-Worker ab, ohne etwas zu verändern.
 | 5. Tags einordnen (Person, Vorgang oder Kategorie) | `worker_tags.py` | gemma3 |
 | 5b. Personen-Tags mit Immich-Personen abgleichen (nur Vorschläge) | `worker_personen.py` | gemma3 |
 | 5c. Immich-Personen ohne Kontakt abgleichen (nur Vorschläge) | `worker_kontakte.py` | qwen2.5:14b |
+| 5c2. Weitere Paperless-Tags vorschlagen (nur Vorschläge, ohne Dokumente mit Tag `Neu`, außer `--mit-neu`) | `worker_paperless_tags.py` | gemma3 |
 | 5d. Paperless-Dokumente den Verträgen zuordnen (direkt eingetragen) | `worker_vertragsdokumente.py` | gemma3 |
 | 6. Verknüpfen (`--trockenlauf` zählt nur) | `verknuepfe.py` | – |
 | 6b. Mail-Adressen den Paperless-Absendern zuordnen (nur Vorschläge) | `worker_adressen.py` | gemma3 |
@@ -113,6 +114,7 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 - Mails (`typ = 'mail'`, `quelle = 'gmail'`): Kopfzeilen und Text, von Anhängen nur die Namen; Gmail-Labels als Tags `label:…`. Zusammenfassung und Felder gibt es für Mails bisher nicht.
 - Buchungen und Verträge (`quelle = 'gnucash'`, `typ = 'buchung'` bzw. `'vertrag'`): Verträge haben `felder` (Art, Partner, Intervall, Betrag, seit, zuletzt, Anzahl, läuft, Summe 12 Monate, Konto). In der Oberfläche sind sie wie alle Einträge sichtbar, also für jeden im Heimnetz (Entscheidung des Architekten).
 - `vertrag_pruefung`: die Entscheidung des Modells je Buchungsgruppe
+- `tag_pruefung`: welche Paperless-Dokumente `worker_paperless_tags.py` schon geprüft hat und was es wählte
 - `vertrag_dokument`: je Paar Vertrag/Dokument, ob es dazugehört (vom Modell oder von Hand gelöst)
 - `eintrag.meta` (jsonb): Angaben aus der Quelle, die nur zum Verknüpfen dienen. Bei Mails `thread` (Gmail-Verlauf) und `anhaenge`, bei Dokumenten `datei` (Originaldateiname) und `hinzugefuegt`, bei Buchungen Gegenkonto, Betrag und alle Teile, bei Verträgen die zugehörigen Buchungen.
 - `abschnitt`: Textstücke mit Embedding und Volltextindex (`tsv`, berechnet, deutsch) für `frage.py`
@@ -138,3 +140,7 @@ Die Arbeitskopie liegt auf jarvis in `~/katalog-ingest`, dort laufen die Skripte
    ```
 
 Der PC-Klon verwendet das Windows-OpenSSH (`core.sshCommand`), weil der SSH-Schlüssel im Agent des Passwortmanagers liegt.
+
+## Tags für Paperless
+
+`worker_paperless_tags.py` bietet dem Modell alle vorhandenen Paperless-Tags an (ohne Posteingangs-Tags und `Neu`), mit ihrer Einordnung aus `worker_tags.py` (Person, Vorgang, Kategorie) und je zwei Beispieltiteln. Das Modell wählt, welche zusätzlich zu einem Dokument passen; neue Tags erfindet es nicht. Pro Dokument entsteht höchstens ein Vorschlag `paperless_tags`. Erst „Übernehmen“ (oder `vorschlaege.py ja`) fügt die Tags per `bulk_edit modify_tags` in Paperless hinzu; vorhandene Tags bleiben, entfernt wird nichts. Jedes Dokument wird einmal geprüft, `--neu-pruefen` fragt alle neu. Im Reiter „Läufe“ der Oberfläche lässt sich der Worker auch von Hand starten (Probe mit 10 Dokumenten, Trockenlauf, auch Dokumente mit Tag `Neu`).

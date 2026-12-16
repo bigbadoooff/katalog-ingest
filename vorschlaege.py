@@ -13,7 +13,40 @@ def beschreibung(art, i):
     if art == "foto_kontakt":
         return (f"Kontakt {i['kontakt_titel']}: Foto von Immich-Person {i['name']}",
                 f"Kontakt hat noch kein Foto; {i['grund']}")
+    if art == "paperless_tags":
+        return (f"Paperless: Tags {', '.join(i['tags'])} für „{i['titel']}“", i.get("begruendung"))
     return f"{i.get('von_titel')}  --{i.get('art')}-->  {i.get('zu_titel')}", i.get("begruendung")
+
+def uebernimm_paperless_tags(i):
+    """Fügt die Tags in Paperless hinzu (bulk_edit modify_tags: nur hinzufügen, nichts entfernen).
+    Der Lese-Token des Katalogs darf nichts ändern; geschrieben wird mit PAPERLESS_SCHREIB_TOKEN."""
+    url = os.environ["PAPERLESS_URL"].rstrip("/")
+    token = os.environ.get("PAPERLESS_SCHREIB_TOKEN")
+    if not token:
+        return "PAPERLESS_SCHREIB_TOKEN fehlt in .env (Token eines Paperless-Benutzers, der Dokumente ändern darf)"
+    h = {"Authorization": f"Token {token}"}
+    dok = requests.get(f"{url}/api/documents/{i['paperless_id']}/", headers=h, timeout=30)
+    if dok.status_code != 200:
+        return f"Dokument in Paperless nicht lesbar (HTTP {dok.status_code})"
+    ids, fehlen = [], []
+    for name in i["tags"]:
+        r = requests.get(f"{url}/api/tags/", params={"name__iexact": name}, headers=h, timeout=30)
+        treffer = [t["id"] for t in r.json().get("results", []) if t["name"] == name] if r.status_code == 200 else []
+        if treffer:
+            ids.append(treffer[0])
+        else:
+            fehlen.append(name)
+    if fehlen:
+        return f"Tag existiert in Paperless nicht mehr: {', '.join(fehlen)}"
+    neu = [t for t in ids if t not in dok.json().get("tags", [])]
+    if not neu:
+        return None   # hat die Tags inzwischen schon
+    r = requests.post(f"{url}/api/documents/bulk_edit/", headers=h, timeout=60, json={
+        "documents": [i["paperless_id"]], "method": "modify_tags",
+        "parameters": {"add_tags": neu, "remove_tags": []}})
+    if r.status_code != 200:
+        return f"Paperless-Fehler HTTP {r.status_code}: {r.text[:200]}"
+    return None
 
 def uebernimm_beziehung(cur, vid, i):
     da = cur.execute("SELECT count(*) FROM eintrag WHERE id IN (%s, %s)", (i["von"], i["zu"])).fetchone()[0]
@@ -116,6 +149,8 @@ def main():
                 fehler = uebernimm_geburtstag(i)
             elif art == "foto_kontakt":
                 fehler = uebernimm_foto(i)
+            elif art == "paperless_tags":
+                fehler = uebernimm_paperless_tags(i)
             else:
                 fehler = f"Art {art} kann noch nicht übernommen werden"
             if fehler:
