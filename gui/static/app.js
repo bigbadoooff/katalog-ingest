@@ -375,12 +375,38 @@ const OPTIONSNAMEN = {
 };
 let laufTimer = null;
 
+function dauer(sek) {
+  if (sek == null) return "Restzeit wird berechnet …";
+  if (sek < 60) return "noch unter einer Minute";
+  const h = Math.floor(sek / 3600), m = Math.round((sek % 3600) / 60);
+  return "noch ca. " + (h ? `${h} Std. ${m} Min.` : `${m} Min.`);
+}
+
+function zeigeBalken(l, laeuft) {
+  const s = l.schritt, f = l.fortschritt;
+  let html = "";
+  if (s) {
+    html += `<div class="balkenzeile"><span>Schritt ${s.nr} von ${s.von}: <b>${esc(s.name)}</b></span></div>
+      <progress max="${s.von}" value="${laeuft ? s.nr - 1 : s.von}"></progress>`;
+  }
+  if (f && laeuft) {
+    const p = Math.floor((f.fertig / f.gesamt) * 100);
+    html += `<div class="balkenzeile"><span>${f.fertig.toLocaleString("de-DE")} von ${f.gesamt.toLocaleString("de-DE")} (${p} %)</span>
+      <span>${dauer(f.rest_sek)}</span></div>
+      <progress max="${f.gesamt}" value="${f.fertig}"></progress>`;
+  } else if (laeuft && !s) {
+    html += `<div class="balkenzeile"><span>läuft … (dieser Schritt meldet keinen Fortschritt)</span></div><progress></progress>`;
+  }
+  $("#laufbalken").innerHTML = html;
+}
+
 function zeigeLauf(l) {
   const laeuft = !!(l && l.laeuft);
   document.querySelectorAll("#laufliste button.starten").forEach((b) => (b.disabled = laeuft || b.dataset.fehlt === "1"));
   if (!l || !l.name) {
     $("#laufkopf").textContent = "";
     $("#laufausgabe").textContent = "";
+    $("#laufbalken").innerHTML = "";
     return laeuft;
   }
   const zeit = (s) => (s ? s.slice(11, 16) : "");
@@ -388,6 +414,7 @@ function zeigeLauf(l) {
     : l.code === 0 ? "fertig" : `beendet mit Fehler (Code ${l.code ?? "–"})`;
   $("#laufkopf").textContent = `${l.titel}${(l.optionen || []).length ? " (" + l.optionen.map((o) => OPTIONSNAMEN[o] || o).join(", ") + ")" : ""}`
     + ` – gestartet ${zeit(l.start)}${l.ende ? ", Ende " + zeit(l.ende) : ""} – ${stand} · Protokoll: ${l.log}`;
+  zeigeBalken(l, laeuft);
   const a = $("#laufausgabe");
   const unten = a.scrollTop + a.clientHeight >= a.scrollHeight - 5;
   a.textContent = (l.ausgabe || []).join("\n");

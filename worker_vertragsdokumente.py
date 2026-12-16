@@ -17,6 +17,7 @@ Aufruf:
                                                      falsche Zuordnung entfernen (Katalog-IDs), bleibt entfernt
 """
 import os, re, sys, json, time, argparse, requests, psycopg
+from fortschritt import melde
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 MODELL = os.environ.get("VERTRAGSDOKUMENTE_MODELL", "gemma3:12b")
@@ -139,7 +140,10 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         sys.exit(0)
 
     geprueft, zugeordnet, fehler_folge = 0, 0, 0
-    for v, kand in (arbeit[:args.limit] if args.limit else arbeit):
+    if args.limit:
+        arbeit = arbeit[:args.limit]
+    for nr, (v, kand) in enumerate(arbeit):
+        melde(nr, len(arbeit))
         e = None
         for versuch in (1, 2):
             try:

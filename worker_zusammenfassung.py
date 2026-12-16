@@ -1,4 +1,5 @@
 import os, sys, argparse, requests, psycopg
+from fortschritt import melde
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 MODELL = "gemma3:12b"
@@ -35,7 +36,14 @@ except requests.RequestException:
 
 gesamt, letzte = 0, 0
 with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
+    offen_gesamt = conn.execute(
+        "SELECT count(*) FROM eintrag WHERE zusammenfassung IS NULL AND typ = 'dokument'").fetchone()[0]
+    if args.limit:
+        offen_gesamt = min(offen_gesamt, args.limit)
+    bearbeitet = 0
     while not args.limit or gesamt < args.limit:
+        melde(bearbeitet, offen_gesamt)
+        bearbeitet += 1
         row = conn.execute("""
             SELECT id, titel, tags, inhalt_auszug FROM eintrag
             WHERE zusammenfassung IS NULL AND typ = 'dokument' AND id > %s

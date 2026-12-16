@@ -1,4 +1,5 @@
 import os, sys, requests, psycopg
+from fortschritt import melde
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
 GROESSE, UEBERLAPP, BATCH = 800, 150, 16
@@ -38,7 +39,11 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
     if NOCHMAL:
         n = conn.execute("UPDATE eintrag SET status='neu' WHERE status='fehler'").rowcount
         print(f"{n} Einträge mit Fehler werden erneut versucht")
+    offen_gesamt = conn.execute("SELECT count(*) FROM eintrag WHERE status = 'neu'").fetchone()[0]
+    bearbeitet = 0
     while True:
+        melde(bearbeitet, offen_gesamt)
+        bearbeitet += 1
         row = conn.execute("""
             UPDATE eintrag SET status = 'in_arbeit'
             WHERE id = (SELECT id FROM eintrag WHERE status = 'neu'

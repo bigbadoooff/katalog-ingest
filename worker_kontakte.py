@@ -1,4 +1,5 @@
 import os, sys, json, argparse, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 from abgleich import kontakte_laden
 
@@ -67,7 +68,8 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
     if args.limit:
         offen = offen[:args.limit]
     n = 0
-    for pid, name, text in offen:
+    for nr, (pid, name, text) in enumerate(offen):
+        melde(nr, len(offen))
         try:
             e = pruefen(text, frei)
         except Exception as ex:

@@ -14,6 +14,7 @@ Aufruf:
   python worker_paperless_tags.py --neu-pruefen   alle Dokumente erneut fragen
 """
 import os, sys, json, time, argparse, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
@@ -117,7 +118,10 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         sys.exit(0)
 
     geprueft, vorschlaege, fehler_folge = 0, 0, 0
-    for dok in (dokumente[:args.limit] if args.limit else dokumente):
+    if args.limit:
+        dokumente = dokumente[:args.limit]
+    for nr, dok in enumerate(dokumente):
+        melde(nr, len(dokumente))
         angebot = [t for t in tagliste if t["name"] not in dok["tags"]]
         e = None
         for versuch in (1, 2):

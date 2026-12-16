@@ -12,6 +12,7 @@ Aufruf:
 .env: MAIL_USER, MAIL_PASSWORD (App-Passwort), optional MAIL_IMAP_HOST (Standard imap.gmail.com)
 """
 import os, re, sys, base64, imaplib, argparse, collections, datetime, html, email, email.policy, email.utils
+from fortschritt import melde
 from html.parser import HTMLParser
 from urllib.parse import quote
 import psycopg
@@ -166,6 +167,7 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
 
     n = 0
     for i in range(0, len(neu), BATCH_INHALT):
+        melde(i, len(neu))
         if args.limit and n >= args.limit:
             break
         teil = neu[i:i + BATCH_INHALT][:max(0, args.limit - n) if args.limit else None]

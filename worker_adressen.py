@@ -12,6 +12,7 @@ Aufruf:
 Braucht die Adress-Knoten aus verknuepfe.py.
 """
 import os, re, sys, json, argparse, email.utils, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
@@ -103,7 +104,8 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         arbeit = arbeit[:args.limit]
 
     n = 0
-    for sid, name, kand in arbeit:
+    for nr, (sid, name, kand) in enumerate(arbeit):
+        melde(nr, len(arbeit))
         if args.trockenlauf:
             print(f"{name}: " + ", ".join(f"{a['adresse']} ({a['anzahl']})" for a in kand))
             continue

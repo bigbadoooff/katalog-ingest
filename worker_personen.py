@@ -1,4 +1,5 @@
 import os, sys, json, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 # Das lokale Modell prüft für jeden Personen-Knoten (Paperless-Tag wie "Heike"), ob er einer
@@ -67,7 +68,8 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         ORDER BY n.titel
     """, (PRUEFER,)).fetchall()
     n = 0
-    for kid, knoten in offen:
+    for nr, (kid, knoten) in enumerate(offen):
+        melde(nr, len(offen))
         dokumente = conn.execute("""
             SELECT d.titel, d.zusammenfassung FROM beziehung b JOIN eintrag d ON d.id = b.von_id
             WHERE b.zu_id = %s AND b.art = 'betrifft' ORDER BY d.zeitstempel DESC NULLS LAST LIMIT 6

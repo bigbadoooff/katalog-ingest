@@ -1,4 +1,5 @@
 import os, sys, json, requests, psycopg
+from fortschritt import melde
 
 # Das lokale Modell ordnet jeden freien Tag ein. verknuepfe.py liest das Ergebnis aus tag_klasse.
 # Einträge mit quelle = 'manuell' werden nie überschrieben.
@@ -52,7 +53,8 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         ORDER BY 1
     """).fetchall()]
     n = 0
-    for tag in offen:
+    for nr, tag in enumerate(offen):
+        melde(nr, len(offen))
         beispiele = conn.execute("""
             SELECT titel, zusammenfassung FROM eintrag
             WHERE typ = 'dokument' AND %s = ANY(tags) ORDER BY zeitstempel DESC NULLS LAST LIMIT 6

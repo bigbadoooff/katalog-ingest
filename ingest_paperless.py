@@ -1,4 +1,5 @@
 import os, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 URL = os.environ["PAPERLESS_URL"].rstrip("/")
@@ -23,7 +24,9 @@ dtyp = {d["id"]: d["name"] for d in alle("document_types")}
 
 with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
     n, fehlend, gesehen = 0, set(), []
-    for d in alle("documents"):
+    dokumente_api = alle("documents")
+    for nr, d in enumerate(dokumente_api):
+        melde(nr, len(dokumente_api))
         gesehen.append(str(d["id"]))
         t = [tags[i] for i in d["tags"] if i in tags]
         fehlend.update(("Tag", i) for i in d["tags"] if i not in tags)

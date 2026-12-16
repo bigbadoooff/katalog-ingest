@@ -6,7 +6,7 @@ Fragen laufen über frage.py, Vorschläge über vorschlaege.py, Fristen über fr
 deren eigenen Prüfungen. Worker aus der festen Liste LAEUFE lassen sich von Hand starten, einer zur
 Zeit und nie gleichzeitig mit dem Nachtlauf.
 """
-import os, sys, json, fcntl, datetime, threading, subprocess, requests, psycopg
+import os, re, sys, json, time, fcntl, datetime, threading, subprocess, requests, psycopg
 from flask import Flask, jsonify, request, send_from_directory, abort
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ~/katalog-ingest
@@ -295,17 +295,49 @@ lauf_sperre = threading.Lock()
 def lauf_json():
     return {**lauf, "ausgabe": list(lauf.get("ausgabe") or [])}
 
+FORTSCHRITT = re.compile(r"^@@fortschritt (\d+) (\d+)$")   # von fortschritt.py, nur Zahlen
+SCHRITT = re.compile(r"^=== \d\d:\d\d:\d\d (.+)$")           # Schrittzeilen von nachtlauf.sh
+
+def nachtlauf_schritte():
+    text = open(os.path.join(WURZEL, "nachtlauf.sh"), encoding="utf-8").read()
+    m = re.search(r'SCHRITTE="\s*\n(.*?)\n"', text, re.S)
+    return (m.group(1).split() if m else []) + ["offene Vorschläge", "Fristen"]
+
+def fortschritt_merken(fertig, gesamt, messung):
+    """Restzeit aus dem Tempo seit der ersten Meldung dieses Schritts."""
+    jetzt = time.monotonic()
+    if not messung or messung["gesamt"] != gesamt or fertig < messung["fertig"]:
+        messung.clear()
+        messung.update(t0=jetzt, f0=fertig)
+    messung.update(fertig=fertig, gesamt=gesamt)
+    rest = None
+    if fertig > messung["f0"]:
+        rest = round((jetzt - messung["t0"]) / (fertig - messung["f0"]) * (gesamt - fertig))
+    lauf["fortschritt"] = dict(fertig=fertig, gesamt=gesamt, rest_sek=rest)
+
 def lauf_ausfuehren(befehl, fd, log):
     code = None
+    schritte = nachtlauf_schritte() if befehl[:2] == ["bash", "nachtlauf.sh"] else None
+    messung = {}
     try:
         with open(log, "w", encoding="utf-8") as f:
-            proc = subprocess.Popen(befehl, cwd=WURZEL, text=True,
+            proc = subprocess.Popen(befehl, cwd=WURZEL, text=True, env={**os.environ, "KATALOG_FORTSCHRITT": "1"},
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             for zeile in proc.stdout:
+                z = zeile.rstrip("\n")
+                m = FORTSCHRITT.match(z)
+                if m:
+                    fortschritt_merken(int(m.group(1)), int(m.group(2)), messung)
+                    continue
                 f.write(zeile)
                 f.flush()
-                lauf["ausgabe"].append(zeile.rstrip("\n"))
+                lauf["ausgabe"].append(z)
                 del lauf["ausgabe"][:-MAX_ZEILEN]
+                m = SCHRITT.match(z)
+                if schritte and m and m.group(1) in schritte:
+                    lauf["schritt"] = dict(nr=schritte.index(m.group(1)) + 1, von=len(schritte), name=m.group(1))
+                    lauf["fortschritt"] = None
+                    messung.clear()
             code = proc.wait()
     except Exception as ex:
         lauf["ausgabe"].append(f"Start fehlgeschlagen: {type(ex).__name__}")
@@ -351,7 +383,7 @@ def lauf_starten(name):
         lauf.clear()
         lauf.update(name=name, titel=LAEUFE[name]["titel"], optionen=gewaehlt, laeuft=True, code=None,
                     start=jetzt.isoformat(timespec="seconds"), ende=None, ausgabe=[],
-                    log=os.path.relpath(log, WURZEL))
+                    log=os.path.relpath(log, WURZEL), fortschritt=None, schritt=None)
         threading.Thread(target=lauf_ausfuehren, args=(befehl, fd, log), daemon=True).start()
     return jsonify(ok=True, lauf=lauf_json())
 

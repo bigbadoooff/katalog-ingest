@@ -1,4 +1,5 @@
 import os, re, sys, json, argparse, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
@@ -125,7 +126,16 @@ def mit_kuerzen(titel, tags, text):
 
 gesamt, letzte, folge = 0, 0, []
 with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
+    offen_gesamt = conn.execute("""
+        SELECT count(*) FROM eintrag WHERE felder IS NULL AND typ = 'dokument'
+          AND NOT EXISTS (SELECT 1 FROM unnest(tags) t WHERE lower(t) = ANY(%s))
+    """, ([t.lower() for t in args.ohne_tag],)).fetchone()[0]
+    if args.limit:
+        offen_gesamt = min(offen_gesamt, args.limit)
+    bearbeitet = 0
     while not args.limit or gesamt < args.limit:
+        melde(bearbeitet, offen_gesamt)
+        bearbeitet += 1
         row = conn.execute("""
             SELECT id, titel, tags, inhalt_auszug FROM eintrag
             WHERE felder IS NULL AND typ = 'dokument' AND id > %s

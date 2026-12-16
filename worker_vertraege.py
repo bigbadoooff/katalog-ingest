@@ -14,6 +14,7 @@ Aufruf:
   python worker_vertraege.py --neu-pruefen   alle Entscheidungen verwerfen und neu fragen
 """
 import os, re, sys, json, time, hashlib, argparse, statistics, datetime, requests, psycopg
+from fortschritt import melde
 from psycopg.types.json import Jsonb
 
 OLLAMA = os.environ["OLLAMA_URL"].rstrip("/")
@@ -105,7 +106,9 @@ with psycopg.connect(os.environ["DB_DSN"], autocommit=True) as conn:
         except requests.RequestException:
             print("Ollama nicht erreichbar, PC vermutlich aus: nur bekannte Verträge aktualisieren.")
             erreichbar = False
-        for key in (offen[:args.limit] if args.limit else offen) if erreichbar else []:
+        liste_offen = (offen[:args.limit] if args.limit else offen) if erreichbar else []
+        for nr, key in enumerate(liste_offen):
+            melde(nr, len(liste_offen))
             liste, stat = kandidaten[key]
             e = None
             for versuch in (1, 2):
