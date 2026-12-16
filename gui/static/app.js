@@ -43,6 +43,7 @@ function reiter(name) {
   if (name === "liste" && !geladen.liste) ladeListe();
   if (name === "vorschlaege") ladeVorschlaege();
   if (name === "fristen") ladeFristen();
+  if (name === "laeufe") ladeLaeufe();
   if (name === "uebersicht") ladeUebersicht();
   if (name === "suche") $("#q").focus();
   geladen[name] = true;
@@ -363,6 +364,62 @@ async function ladeFristen() {
   $("#fristen").textContent = d.ausgabe;
 }
 $("#fristtage").addEventListener("change", ladeFristen);
+
+/* ---------- Läufe ---------- */
+const OPTIONSNAMEN = { trockenlauf: "nur zählen (Trockenlauf)" };
+let laufTimer = null;
+
+function zeigeLauf(l) {
+  const laeuft = !!(l && l.laeuft);
+  document.querySelectorAll("#laufliste button.starten").forEach((b) => (b.disabled = laeuft));
+  if (!l || !l.name) {
+    $("#laufkopf").textContent = "";
+    $("#laufausgabe").textContent = "";
+    return laeuft;
+  }
+  const zeit = (s) => (s ? s.slice(11, 16) : "");
+  const stand = laeuft ? "läuft …"
+    : l.code === 0 ? "fertig" : `beendet mit Fehler (Code ${l.code ?? "–"})`;
+  $("#laufkopf").textContent = `${l.titel}${(l.optionen || []).length ? " (" + l.optionen.map((o) => OPTIONSNAMEN[o] || o).join(", ") + ")" : ""}`
+    + ` – gestartet ${zeit(l.start)}${l.ende ? ", Ende " + zeit(l.ende) : ""} – ${stand} · Protokoll: ${l.log}`;
+  const a = $("#laufausgabe");
+  const unten = a.scrollTop + a.clientHeight >= a.scrollHeight - 5;
+  a.textContent = (l.ausgabe || []).join("\n");
+  if (unten) a.scrollTop = a.scrollHeight;
+  return laeuft;
+}
+
+function beobachteLauf(laeuft) {
+  clearTimeout(laufTimer);
+  if (laeuft) laufTimer = setTimeout(async () => {
+    const d = await holen("/api/laeufe").catch(() => null);
+    beobachteLauf(d ? zeigeLauf(d.lauf) : true);
+  }, 2000);
+}
+
+async function ladeLaeufe() {
+  const d = await holen("/api/laeufe");
+  $("#laufliste").innerHTML = d.liste.map((w) => `
+    <li data-name="${esc(w.name)}"><b>${esc(w.titel)}</b> <code>${esc(w.name)}.py</code>
+      <p class="hinweis">${esc(w.text)}</p>
+      <div class="zeile">
+        ${w.optionen.map((o) => `<label><input type="checkbox" value="${esc(o)}"> ${esc(OPTIONSNAMEN[o] || o)}</label>`).join("")}
+        <button type="button" class="starten haupt">Starten</button>
+      </div></li>`).join("");
+  $("#laufliste").querySelectorAll("button.starten").forEach((b) => b.addEventListener("click", async () => {
+    const li = b.closest("li");
+    const optionen = [...li.querySelectorAll("input:checked")].map((i) => i.value);
+    b.disabled = true;
+    const r = await senden(`/api/lauf/${encodeURIComponent(li.dataset.name)}`, { optionen }).catch((e) => ({ ok: false, ausgabe: e.message }));
+    if (!r.ok) {
+      b.disabled = false;
+      $("#laufkopf").textContent = r.ausgabe || "Start nicht möglich";
+      return;
+    }
+    beobachteLauf(zeigeLauf(r.lauf));
+  }));
+  beobachteLauf(zeigeLauf(d.lauf));
+}
 
 async function ladeUebersicht() {
   const d = await holen("/api/uebersicht");

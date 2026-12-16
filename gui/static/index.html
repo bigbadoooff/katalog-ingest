@@ -21,6 +21,7 @@
       <button data-reiter="frage">Frage</button>
       <button data-reiter="vorschlaege">Vorschläge <span id="vz" class="zahl"></span></button>
       <button data-reiter="fristen">Fristen</button>
+      <button data-reiter="laeufe">Läufe</button>
       <button data-reiter="uebersicht">Übersicht</button>
     </nav>
 
@@ -62,6 +63,13 @@
         <label>nächste <select id="fristtage"><option>14</option><option selected>30</option><option>90</option><option>365</option></select> Tage</label>
       </div>
       <pre id="fristen" class="ausgabe"></pre>
+    </section>
+
+    <section id="r-laeufe" class="reiterseite">
+      <p class="hinweis">Worker von Hand starten. Es läuft immer nur einer, und nie während des Nachtlaufs (jeden Abend ab 22:00).</p>
+      <ol id="laufliste" class="liste"></ol>
+      <p id="laufkopf" class="hinweis"></p>
+      <pre id="laufausgabe" class="ausgabe"></pre>
     </section>
 
     <section id="r-uebersicht" class="reiterseite">

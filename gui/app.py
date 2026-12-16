@@ -3,9 +3,10 @@ Vorschläge annehmen oder verwerfen.
 
 Läuft im Heimnetz ohne Login (bewusste Entscheidung des Architekten). Schreibt selbst nichts:
 Fragen laufen über frage.py, Vorschläge über vorschlaege.py, Fristen über fristen.py, jeweils mit
-deren eigenen Prüfungen.
+deren eigenen Prüfungen. Worker aus der festen Liste LAEUFE lassen sich von Hand starten, einer zur
+Zeit und nie gleichzeitig mit dem Nachtlauf.
 """
-import os, sys, json, threading, subprocess, requests, psycopg
+import os, sys, json, fcntl, datetime, threading, subprocess, requests, psycopg
 from flask import Flask, jsonify, request, send_from_directory, abort
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ~/katalog-ingest
@@ -239,6 +240,75 @@ def fristen():
     zurueck = str(max(0, min(365, int(request.args.get("zurueck", 14)))))
     code, aus, fehler = skript("fristen.py", "--tage", tage, "--zurueck", zurueck)
     return jsonify(ok=code == 0, ausgabe=(aus + fehler).strip())
+
+# ---------- Worker von Hand starten ----------
+# Nur diese Skripte, nur mit diesen Optionen. Ihre Ausgabe enthält nur Zahlen.
+LAEUFE = {
+    "worker_vertragsdokumente": {"titel": "Dokumente den Verträgen zuordnen",
+                                 "text": "Das lokale Modell prüft neue Paare aus Vertrag und Paperless-Dokument "
+                                         "und trägt Treffer direkt ein. Der PC muss an sein.",
+                                 "optionen": {"trockenlauf": ["--trockenlauf"]}},
+}
+# Dieselbe Sperre wie nachtlauf.sh: nie zwei Läufe gleichzeitig
+SPERRE = os.path.join(WURZEL, "logs", ".katalog-lauf.lock")
+MAX_ZEILEN = 500
+lauf = {"name": None}
+lauf_sperre = threading.Lock()
+
+def lauf_json():
+    return {**lauf, "ausgabe": list(lauf.get("ausgabe") or [])}
+
+def lauf_ausfuehren(name, argumente, fd, log):
+    code = None
+    try:
+        with open(log, "w", encoding="utf-8") as f:
+            proc = subprocess.Popen([sys.executable, "-u", f"{name}.py", *argumente], cwd=WURZEL, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            for zeile in proc.stdout:
+                f.write(zeile)
+                f.flush()
+                lauf["ausgabe"].append(zeile.rstrip("\n"))
+                del lauf["ausgabe"][:-MAX_ZEILEN]
+            code = proc.wait()
+    except Exception as ex:
+        lauf["ausgabe"].append(f"Start fehlgeschlagen: {type(ex).__name__}")
+    finally:
+        lauf["code"] = code
+        lauf["ende"] = datetime.datetime.now().isoformat(timespec="seconds")
+        lauf["laeuft"] = False
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+@app.get("/api/laeufe")
+def laeufe():
+    return jsonify(liste=[dict(name=n, titel=l["titel"], text=l["text"], optionen=list(l["optionen"]))
+                          for n, l in LAEUFE.items()], lauf=lauf_json())
+
+@app.post("/api/lauf/<name>")
+def lauf_starten(name):
+    schreibschutz()
+    if name not in LAEUFE:
+        abort(404)
+    gewaehlt = (request.get_json(silent=True) or {}).get("optionen") or []
+    argumente = [a for o in gewaehlt if o in LAEUFE[name]["optionen"] for a in LAEUFE[name]["optionen"][o]]
+    with lauf_sperre:
+        if lauf.get("laeuft"):
+            return jsonify(ok=False, ausgabe=f"Es läuft schon: {LAEUFE[lauf['name']]['titel']}"), 409
+        os.makedirs(os.path.dirname(SPERRE), exist_ok=True)
+        fd = os.open(SPERRE, os.O_RDONLY | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return jsonify(ok=False, ausgabe="Der Nachtlauf läuft gerade, bitte später nochmal."), 409
+        jetzt = datetime.datetime.now()
+        log = os.path.join(WURZEL, "logs", f"gui-{name}-{jetzt:%Y%m%d-%H%M%S}.log")
+        lauf.clear()
+        lauf.update(name=name, titel=LAEUFE[name]["titel"], optionen=gewaehlt, laeuft=True, code=None,
+                    start=jetzt.isoformat(timespec="seconds"), ende=None, ausgabe=[],
+                    log=os.path.relpath(log, WURZEL))
+        threading.Thread(target=lauf_ausfuehren, args=(name, argumente, fd, log), daemon=True).start()
+    return jsonify(ok=True, lauf=lauf_json())
 
 @app.post("/api/frage")
 def frage():

@@ -51,9 +51,12 @@ if [ "${1:-}" = "--im-container" ]; then
 fi
 
 cd "$(dirname "$0")"
-exec 9>/tmp/katalog-nachtlauf.lock
-flock -n 9 || { echo "Ein Gesamtlauf läuft schon."; exit 1; }
 mkdir -p logs
+# Gemeinsame Sperre mit den Läufen aus der Oberfläche (gui/app.py). Läuft dort gerade ein Worker,
+# wartet der Nachtlauf bis zu 2 Stunden.
+[ -e logs/.katalog-lauf.lock ] || : > logs/.katalog-lauf.lock
+exec 9<logs/.katalog-lauf.lock
+flock -w 7200 9 || { echo "Ein anderer Lauf ist nach 2 Stunden noch nicht fertig, Abbruch."; exit 1; }
 LOG="logs/nachtlauf-$(date +%Y%m%d-%H%M%S).log"
 docker run --rm --network host --env-file .env -v "$PWD":/app -w /app \
     -v /opt/stacks/radicale/data/collections/collection-root/martin:/radicale:ro \
