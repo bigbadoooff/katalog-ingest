@@ -276,7 +276,7 @@ function zeigeDetail(e) {
 
 /* ---------- Vorschläge ---------- */
 function vorschlagZeile(v) {
-  const ZIEL = { geburtstag_immich: "Immich", foto_kontakt: "Radicale", paperless_tags: "Paperless" };
+  const ZIEL = { geburtstag_immich: "Immich", foto_kontakt: "Radicale", paperless_tags: "Paperless", paperless_recht: "Paperless" };
   const schreibtExtern = v.art in ZIEL;
   return `<li class="vorschlag" data-vid="${v.id}" data-extern="${schreibtExtern ? 1 : 0}">
     <div class="titel">${esc(v.kopf)}</div>

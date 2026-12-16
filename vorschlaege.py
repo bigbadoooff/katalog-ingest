@@ -13,9 +13,43 @@ def beschreibung(art, i):
     if art == "foto_kontakt":
         return (f"Kontakt {i['kontakt_titel']}: Foto von Immich-Person {i['name']}",
                 f"Kontakt hat noch kein Foto; {i['grund']}")
+    if art == "paperless_recht":
+        return (f"Paperless: {i['art']} „{i.get('name') or 'Name unbekannt'}“ (ID {i['id']}) für den Katalog sichtbar machen",
+                "Der Lese-Benutzer des Katalogs sieht dieses Objekt nicht. Gesetzt wird nur das Ansichtsrecht, "
+                "Besitzer und Änderungsrechte bleiben.")
     if art == "paperless_tags":
         return (f"Paperless: Tags {', '.join(i['tags'])} für „{i['titel']}“", i.get("begruendung"))
     return f"{i.get('von_titel')}  --{i.get('art')}-->  {i.get('zu_titel')}", i.get("begruendung")
+
+def uebernimm_paperless_recht(i):
+    """Gibt dem Lese-Benutzer des Katalogs das Ansichtsrecht auf einen Tag, Korrespondenten oder Dokumenttyp.
+    Bestehende Ansichts- und Änderungsrechte und der Besitzer bleiben unverändert."""
+    if i.get("objekt") not in ("tags", "correspondents", "document_types"):
+        return f"unbekannte Objektart {i.get('objekt')}"
+    url = os.environ["PAPERLESS_URL"].rstrip("/")
+    token = os.environ.get("PAPERLESS_SCHREIB_TOKEN")
+    if not token:
+        return "PAPERLESS_SCHREIB_TOKEN fehlt in .env"
+    h = {"Authorization": f"Token {token}"}
+    ich = requests.get(f"{url}/api/ui_settings/", headers={"Authorization": f"Token {os.environ['PAPERLESS_TOKEN']}"},
+                       timeout=30)
+    if ich.status_code != 200:
+        return f"Lese-Benutzer nicht ermittelbar (HTTP {ich.status_code})"
+    uid = ich.json()["user"]["id"]
+    pfad = f"{url}/api/{i['objekt']}/{int(i['id'])}/"
+    o = requests.get(pfad + "?full_perms=true", headers=h, timeout=30)
+    if o.status_code != 200:
+        return f"Objekt in Paperless nicht lesbar (HTTP {o.status_code})"
+    p = o.json().get("permissions") or {}
+    view = p.get("view") or {"users": [], "groups": []}
+    change = p.get("change") or {"users": [], "groups": []}
+    if uid in view["users"]:
+        return None   # schon sichtbar
+    r = requests.patch(pfad, headers=h, timeout=30, json={"set_permissions": {
+        "view": {"users": view["users"] + [uid], "groups": view["groups"]}, "change": change}})
+    if r.status_code != 200:
+        return f"Paperless-Fehler HTTP {r.status_code}: {r.text[:200]}"
+    return None
 
 def uebernimm_paperless_tags(i):
     """Fügt die Tags in Paperless hinzu (bulk_edit modify_tags: nur hinzufügen, nichts entfernen).
@@ -151,6 +185,8 @@ def main():
                 fehler = uebernimm_foto(i)
             elif art == "paperless_tags":
                 fehler = uebernimm_paperless_tags(i)
+            elif art == "paperless_recht":
+                fehler = uebernimm_paperless_recht(i)
             else:
                 fehler = f"Art {art} kann noch nicht übernommen werden"
             if fehler:

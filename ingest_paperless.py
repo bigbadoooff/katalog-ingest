@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 URL = os.environ["PAPERLESS_URL"].rstrip("/")
 PUB = os.environ["PAPERLESS_PUBLIC_URL"].rstrip("/")
 H = {"Authorization": f"Token {os.environ['PAPERLESS_TOKEN']}"}
+OBJEKTE = {"Tag": "tags", "Korrespondent": "correspondents", "Dokumenttyp": "document_types"}
 
 def alle(pfad):
     url, out = f"{URL}/api/{pfad}/?page_size=100", []
@@ -74,3 +75,22 @@ with psycopg.connect(os.environ["DB_DSN"]) as conn, conn.cursor() as cur:
     if fehlend:
         print("WARNUNG: Diese IDs sind für den Token-Benutzer nicht sichtbar, Rechte in Paperless prüfen:",
               ", ".join(f"{a} {i}" for a, i in sorted(fehlend)))
+        # Je gesperrtes Objekt ein Vorschlag "Ansichtsrecht setzen" (übernimmt vorschlaege.py mit dem
+        # Schreib-Token). Den Namen kann nur der Schreib-Token lesen; ein verworfener Vorschlag kommt nicht wieder.
+        schreib = os.environ.get("PAPERLESS_SCHREIB_TOKEN")
+        neue = 0
+        for a, i in sorted(fehlend):
+            objekt, name = OBJEKTE[a], None
+            if schreib:
+                try:
+                    r = requests.get(f"{URL}/api/{objekt}/{i}/", headers={"Authorization": f"Token {schreib}"}, timeout=30)
+                    name = r.json().get("name") if r.status_code == 200 else None
+                except requests.RequestException:
+                    pass
+            neue += cur.execute("""
+                INSERT INTO vorschlag (art, inhalt, quell_ids)
+                SELECT 'paperless_recht', %s, '{}'
+                WHERE NOT EXISTS (SELECT 1 FROM vorschlag WHERE art = 'paperless_recht' AND status IN ('offen', 'verworfen')
+                                  AND inhalt->>'objekt' = %s AND inhalt->>'id' = %s)
+            """, (Jsonb({"objekt": objekt, "id": i, "art": a, "name": name}), objekt, str(i))).rowcount
+        print(f"{neue} neue Vorschläge für Ansichtsrechte (Reiter Vorschläge oder python vorschlaege.py)")
