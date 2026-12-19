@@ -197,9 +197,20 @@ def einbetten(texte):
     r.raise_for_status()
     return r.json()["embeddings"]
 
+def wortende(a, b):
+    """Endet das längere Wort auf das kürzere (höchstens mit Mehrzahl-Endung dahinter)? Bei
+    zusammengesetzten Wörtern sagt der letzte Teil, was es ist: Frischkäse ist Käse, Käsekrainer
+    nicht; Dosentomaten sind Tomaten."""
+    a, b = a.casefold().strip(), b.casefold().strip()
+    kurz, lang = sorted((a, b), key=len)
+    if not kurz:
+        return False
+    i = lang.rfind(kurz)
+    return i >= 0 and lang[i + len(kurz):] in ("", "n", "en", "e", "s", "er", "r")
+
 def kandidaten(lebensmittel, produkte, anzahl=6):
-    """Mögliche vorhandene Produkte je Lebensmittel, als Auswahl für das Modell: erst Namen, die im
-    Lebensmittel vorkommen oder es enthalten, dann die ähnlichsten nach Bedeutung (bge-m3)."""
+    """Mögliche vorhandene Produkte je Lebensmittel, als Auswahl für das Modell: erst Namen, auf die
+    das Lebensmittel endet oder die darauf enden, dann die ähnlichsten nach Bedeutung (bge-m3)."""
     vek = einbetten(lebensmittel + produkte)
     def norm(v):
         l = sum(x * x for x in v) ** .5 or 1
@@ -208,7 +219,7 @@ def kandidaten(lebensmittel, produkte, anzahl=6):
     le, pr = vek[:len(lebensmittel)], vek[len(lebensmittel):]
     aus = []
     for l, v in zip(lebensmittel, le):
-        wort = [p for p in produkte if p.casefold() in l.casefold() or l.casefold() in p.casefold()]
+        wort = [p for p in produkte if wortende(l, p)]
         wert = sorted(((sum(a * b for a, b in zip(v, w)), p) for w, p in zip(pr, produkte)), reverse=True)
         liste = wort + [p for _, p in wert if p not in wort]
         aus.append(liste[:max(anzahl, len(wort))])
