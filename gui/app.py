@@ -234,6 +234,25 @@ def vorschlag_entscheiden(vid, aktion):
     return jsonify(ok=code == 0 and "NICHT" not in aus and "nicht gefunden" not in aus,
                    ausgabe=(aus + fehler).strip())
 
+rezept_sperre = threading.Lock()
+
+@app.post("/api/rezept")
+def rezept():
+    """Rezept-Link einlesen: rezept_import.py legt einen Vorschlag an, in Grocy wird noch nichts geschrieben."""
+    schreibschutz()
+    url = str((request.get_json(silent=True) or {}).get("url") or "").strip()
+    if not re.match(r"^https?://\S+$", url) or len(url) > 2000:
+        return jsonify(ok=False, ausgabe="Bitte einen vollständigen http(s)-Link angeben.")
+    if not rezept_sperre.acquire(blocking=False):
+        return jsonify(ok=False, ausgabe="Es wird gerade schon ein Rezept eingelesen."), 409
+    try:
+        code, aus, fehler = skript("rezept_import.py", url, timeout=1800)
+    except subprocess.TimeoutExpired:
+        return jsonify(ok=False, ausgabe="Zeitüberschreitung beim Modell.")
+    finally:
+        rezept_sperre.release()
+    return jsonify(ok=code == 0, ausgabe=(aus + fehler).strip())
+
 @app.get("/api/fristen")
 def fristen():
     tage = str(max(1, min(365, int(request.args.get("tage", 30)))))

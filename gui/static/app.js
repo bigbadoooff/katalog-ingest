@@ -276,7 +276,8 @@ function zeigeDetail(e) {
 
 /* ---------- Vorschläge ---------- */
 function vorschlagZeile(v) {
-  const ZIEL = { geburtstag_immich: "Immich", foto_kontakt: "Radicale", paperless_tags: "Paperless", paperless_recht: "Paperless" };
+  const ZIEL = { geburtstag_immich: "Immich", foto_kontakt: "Radicale", paperless_tags: "Paperless", paperless_recht: "Paperless",
+                 grocy_rezept: "Grocy" };
   const schreibtExtern = v.art in ZIEL;
   return `<li class="vorschlag" data-vid="${v.id}" data-extern="${schreibtExtern ? 1 : 0}">
     <div class="titel">${esc(v.kopf)}</div>
@@ -293,7 +294,7 @@ function vorschlagKnoepfe(wurzel) {
     li.querySelectorAll("button[data-aktion]").forEach((b) => b.addEventListener("click", async () => {
       const ja = b.dataset.aktion === "ja";
       const frage = ja
-        ? (li.dataset.extern === "1" ? "Übernehmen? Das schreibt in eine Quelle (Immich bzw. Radicale)." : "Übernehmen?")
+        ? (li.dataset.extern === "1" ? "Übernehmen? Das schreibt in eine Quelle (Immich, Radicale, Paperless oder Grocy)." : "Übernehmen?")
         : "Verwerfen? Der Vorschlag kommt dann nicht wieder.";
       if (!confirm(frage)) return;
       li.querySelectorAll("button").forEach((x) => (x.disabled = true));
@@ -317,6 +318,24 @@ async function ladeVorschlaege() {
     ? d.vorschlaege.map(vorschlagZeile).join("") : `<p class="hinweis">Keine offenen Vorschläge.</p>`;
   vorschlagKnoepfe($("#vorschlagliste"));
 }
+
+$("#rezeptform").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const url = $("#rezepturl").value.trim();
+  if (!url) return;
+  const knopf = $("#rezeptknopf");
+  knopf.disabled = true;
+  $("#rezeptergebnis").innerHTML = `<p class="hinweis laeuft">Rezept wird gelesen, das Modell ordnet die Zutaten zu</p>`;
+  try {
+    const d = await senden("/api/rezept", { url });
+    $("#rezeptergebnis").innerHTML = `<pre class="${d.ok ? "" : "fehler"}">${esc(d.ausgabe)}</pre>`;
+    if (d.ok) { $("#rezepturl").value = ""; ladeVorschlaege(); ladeZahlen(); }
+  } catch (err) {
+    $("#rezeptergebnis").innerHTML = `<p class="fehler">${esc(err.message)}</p>`;
+  } finally {
+    knopf.disabled = false;
+  }
+});
 
 /* ---------- Frage ---------- */
 $("#frageform").addEventListener("submit", async (ev) => {

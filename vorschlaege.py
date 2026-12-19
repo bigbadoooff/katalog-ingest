@@ -19,6 +19,17 @@ def beschreibung(art, i):
                 "Besitzer und Änderungsrechte bleiben.")
     if art == "paperless_tags":
         return (f"Paperless: Tags {', '.join(i['tags'])} für „{i['titel']}“", i.get("begruendung"))
+    if art == "grocy_rezept":
+        neu = sum(1 for z in i["zutaten"] if z["neu"])
+        zeilen = []
+        for z in i["zutaten"]:
+            menge = (f"{z['menge']:g} {z['einheit']}".strip() if z["menge"] else z.get("menge_text") or "")
+            ziel = (f"NEU: {z['produkt']}" + (f" ({z['produktgruppe']})" if z.get("produktgruppe") else "")
+                    if z["neu"] else z["produkt"])
+            notiz = f", {z['notiz']}" if z.get("notiz") else ""
+            zeilen.append(f"{z['zeile']}  →  {menge + ' ' if menge else ''}{ziel}{notiz}")
+        return (f"Grocy: Rezept „{i['name']}“ anlegen ({len(i['zutaten'])} Zutaten, davon {neu} neue Produkte, "
+                f"{i['portionen']} Portionen)", "\n".join(zeilen) + f"\nQuelle: {i['url']}")
     return f"{i.get('von_titel')}  --{i.get('art')}-->  {i.get('zu_titel')}", i.get("begruendung")
 
 def uebernimm_paperless_recht(i):
@@ -80,6 +91,94 @@ def uebernimm_paperless_tags(i):
         "parameters": {"add_tags": neu, "remove_tags": []}})
     if r.status_code != 200:
         return f"Paperless-Fehler HTTP {r.status_code}: {r.text[:200]}"
+    return None
+
+def uebernimm_grocy_rezept(i):
+    """Legt das Rezept in Grocy an, vorher fehlende Einheiten und Produkte. Neue Produkte bekommen den
+    Lagerort und die Einheit, die die vorhandenen Produkte am häufigsten haben. Zutaten werden mit
+    "nur prüfen, ob etwas vorrätig ist" angelegt: Grocy rechnet dann keine Mengen gegen den Bestand
+    und braucht keine Umrechnung zwischen Rezept-Einheit (g, EL …) und Einkaufseinheit."""
+    import html
+    from collections import Counter
+    from rezept_import import EINHEITEN
+    url = os.environ.get("GROCY_URL", "http://192.168.1.22:9284/api").rstrip("/")
+
+    def hol(o):
+        r = requests.get(f"{url}/objects/{o}", timeout=30)
+        r.raise_for_status()
+        return r.json()
+
+    def neu(o, daten):
+        r = requests.post(f"{url}/objects/{o}", json=daten, timeout=30)
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"Grocy-Fehler bei {o}: HTTP {r.status_code}: {r.text[:200]}")
+        return int(r.json()["created_object_id"])
+
+    try:
+        if any(r["name"].casefold() == i["name"].casefold() for r in hol("recipes")):
+            return f"Rezept „{i['name']}“ gibt es in Grocy schon"
+        produkte = hol("products")
+        nach_id = {p["id"]: p for p in produkte}
+        nach_name = {p["name"].casefold(): p for p in produkte}
+        qus = {q["name"].casefold(): q["id"] for q in hol("quantity_units")}
+        gruppen = {g["name"].casefold(): g["id"] for g in hol("product_groups")}
+        lager = Counter(p["location_id"] for p in produkte).most_common(1)
+        lager = lager[0][0] if lager else hol("locations")[0]["id"]
+        einheit = Counter(p["qu_id_stock"] for p in produkte).most_common(1)
+        einheit = einheit[0][0] if einheit else None
+    except (requests.RequestException, IndexError, RuntimeError) as e:
+        return f"Grocy nicht lesbar: {e}"
+
+    angelegt, pos_ids, rid = [], [], None
+    try:
+        if einheit is None:
+            einheit = qus.get("stück") or neu("quantity_units", {"name": "Stück", "name_plural": "Stücke"})
+        for z in i["zutaten"]:
+            e = z.get("einheit") or ""
+            if e and e.casefold() not in qus:
+                qus[e.casefold()] = neu("quantity_units", {"name": e, "name_plural": EINHEITEN.get(e, e)})
+                angelegt.append(f"Einheit {e}")
+        pids = []
+        for z in i["zutaten"]:
+            p = nach_id.get(z.get("produkt_id")) or nach_name.get(z["produkt"].casefold())
+            if not p:
+                daten = {"name": z["produkt"], "location_id": lager, "qu_id_purchase": einheit,
+                         "qu_id_stock": einheit, "qu_id_consume": einheit, "qu_id_price": einheit}
+                if gruppen.get((z.get("produktgruppe") or "").casefold()):
+                    daten["product_group_id"] = gruppen[z["produktgruppe"].casefold()]
+                p = {**daten, "id": neu("products", daten)}
+                nach_name[z["produkt"].casefold()] = p
+                angelegt.append(f"Produkt {z['produkt']}")
+            pids.append(p)
+
+        teile = []
+        if i.get("dauer_min"):
+            teile.append(f"<p>Dauer: etwa {int(i['dauer_min'])} Minuten</p>")
+        if i.get("anleitung"):
+            teile.append("<ol>" + "".join(f"<li>{html.escape(s)}</li>" for s in i["anleitung"]) + "</ol>")
+        q = html.escape(i["url"], quote=True)
+        teile.append(f'<p>Quelle: <a href="{q}">{q}</a></p>')
+        rid = neu("recipes", {"name": i["name"], "description": "\n".join(teile),
+                              "base_servings": i["portionen"], "desired_servings": i["portionen"]})
+        for z, p in zip(i["zutaten"], pids):
+            pos = {"recipe_id": rid, "product_id": p["id"], "only_check_single_unit_in_stock": 1,
+                   "amount": z["menge"] or 1,
+                   "qu_id": qus.get((z.get("einheit") or "").casefold()) or p["qu_id_stock"]}
+            if z.get("notiz"):
+                pos["note"] = z["notiz"]
+            if not z["menge"]:
+                pos["variable_amount"] = z.get("menge_text") or "nach Bedarf"
+            pos_ids.append(neu("recipes_pos", pos))
+    except (requests.RequestException, RuntimeError) as e:
+        # halbes Rezept wieder entfernen; angelegte Einheiten und Produkte bleiben (schaden nicht)
+        for pid in pos_ids:
+            requests.delete(f"{url}/objects/recipes_pos/{pid}", timeout=30)
+        if rid:
+            requests.delete(f"{url}/objects/recipes/{rid}", timeout=30)
+        rest = f" (schon angelegt: {', '.join(angelegt)})" if angelegt else ""
+        return f"{e}{rest}"
+    print(f"      Grocy: Rezept {rid} mit {len(pos_ids)} Zutaten"
+          + (f", neu angelegt: {', '.join(angelegt)}" if angelegt else ""))
     return None
 
 def uebernimm_beziehung(cur, vid, i):
@@ -187,6 +286,8 @@ def main():
                 fehler = uebernimm_paperless_tags(i)
             elif art == "paperless_recht":
                 fehler = uebernimm_paperless_recht(i)
+            elif art == "grocy_rezept":
+                fehler = uebernimm_grocy_rezept(i)
             else:
                 fehler = f"Art {art} kann noch nicht übernommen werden"
             if fehler:

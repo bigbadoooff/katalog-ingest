@@ -124,7 +124,7 @@ Die Tabellenstruktur steht in `schema.sql`, das ist ein Dump nur des Schemas. Ne
 
 ## .env
 
-`MAIL_USER`, `MAIL_PASSWORD` (Gmail-App-Passwort), `PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`; optional `GNUCASH_DATEI`, `VERTRAEGE_MODELL`, `ADRESSEN_MODELL`
+`MAIL_USER`, `MAIL_PASSWORD` (Gmail-App-Passwort), `PAPERLESS_URL`, `PAPERLESS_PUBLIC_URL`, `PAPERLESS_TOKEN`, `DB_DSN`, `OLLAMA_URL`, `IMMICH_URL`, `IMMICH_API_KEY`, `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD`; optional `GNUCASH_DATEI`, `VERTRAEGE_MODELL`, `ADRESSEN_MODELL`, `GROCY_URL`, `REZEPT_MODELL`
 
 Die Datei wird nie eingecheckt.
 
@@ -144,3 +144,22 @@ Der PC-Klon verwendet das Windows-OpenSSH (`core.sshCommand`), weil der SSH-Schl
 ## Tags für Paperless
 
 `worker_paperless_tags.py` bietet dem Modell alle vorhandenen Paperless-Tags an (ohne Posteingangs-Tags und `Neu`), mit ihrer Einordnung aus `worker_tags.py` (Person, Vorgang, Kategorie) und je zwei Beispieltiteln. Das Modell wählt, welche zusätzlich zu einem Dokument passen; neue Tags erfindet es nicht. Pro Dokument entsteht höchstens ein Vorschlag `paperless_tags`. Erst „Übernehmen“ (oder `vorschlaege.py ja`) fügt die Tags per `bulk_edit modify_tags` in Paperless hinzu; vorhandene Tags bleiben, entfernt wird nichts. Jedes Dokument wird einmal geprüft, `--neu-pruefen` fragt alle neu. Im Reiter „Läufe“ der Oberfläche lässt sich der Worker auch von Hand starten (Probe mit 10 Dokumenten, Trockenlauf, auch Dokumente mit Tag `Neu`).
+
+## Rezepte für Grocy
+
+`rezept_import.py URL` (oder das Feld „Rezept einlesen“ im Reiter „Vorschläge“) liest ein Rezept von einer Webseite und legt einen Vorschlag `grocy_rezept` an. Die Seite muss Rezeptdaten nach schema.org (JSON-LD `Recipe`) enthalten; Name, Zutatenzeilen, Anleitung, Portionen und Dauer kommen von dort. Manche Seiten (z. B. REWE) sperren automatische Abrufe, Chefkoch geht.
+
+- Menge und Einheit liest das Skript selbst aus der Zeile (`750 g`, `1 ½ TL`, `½ Pck.`).
+- Das Modell benennt in Schritt 1 je Zeile das Lebensmittel und den Zusatz („mehligkochend“).
+- Für jedes Lebensmittel sucht das Skript bis zu sechs mögliche vorhandene Produkte (Namenstreffer, dann Ähnlichkeit mit bge-m3). In Schritt 2 begründet das Modell und wählt eines davon oder NEU mit Produktgruppe.
+
+Abgerufen werden nur öffentliche http(s)-Adressen, auch nach Weiterleitungen, damit die Oberfläche ohne Login keine Geräte im Heimnetz abfragen kann.
+
+Erst „Übernehmen“ schreibt nach Grocy (`GROCY_URL`, Vorgabe `http://192.168.1.22:9284/api`, dort ohne Schlüssel):
+
+1. fehlende Einheiten,
+2. neue Produkte, mit dem Lagerort und der Einheit, die die vorhandenen Produkte am häufigsten haben,
+3. das Rezept mit Anleitung und Quelllink,
+4. die Zutaten, mit „nur prüfen, ob etwas vorrätig ist“. Grocy rechnet damit keine Mengen gegen den Bestand und braucht keine Umrechnung von g oder EL in die Einkaufseinheit. Der Bestand wird bewusst nicht gepflegt.
+
+Gibt es das Rezept schon, wird nichts geschrieben. Den Essensplan und „Fehlendes auf die Einkaufsliste“ macht Grocy selbst.

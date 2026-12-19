@@ -60,7 +60,9 @@ input, select, textarea, button {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--rand);
   border-radius: 6px; padding: .4rem .55rem;
 }
-input[type=search] { flex: 1; min-width: 0; }
+input[type=search], input[type=url] { flex: 1; min-width: 0; }
+.vorschlag .auszug { white-space: pre-line; }
+#rezeptergebnis pre { white-space: pre-wrap; font-size: .82rem; margin: 0 0 .75rem; }
 textarea { width: 100%; resize: vertical; }
 button { cursor: pointer; background: var(--flaeche); }
 button:hover:not(:disabled) { border-color: var(--akzent); }

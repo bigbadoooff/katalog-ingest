@@ -54,7 +54,13 @@
     </section>
 
     <section id="r-vorschlaege" class="reiterseite">
-      <p class="hinweis">„Übernehmen“ schreibt je nach Art in den Katalog, in Immich oder in Radicale, genau wie <code>vorschlaege.py ja</code>.</p>
+      <form id="rezeptform" class="zeile">
+        <input id="rezepturl" type="url" placeholder="Rezept-Link, z. B. https://www.chefkoch.de/rezepte/…" required>
+        <button type="submit" id="rezeptknopf">Rezept einlesen</button>
+      </form>
+      <p class="hinweis">Das lokale Modell ordnet die Zutaten deinen Grocy-Produkten zu (ein bis zwei Minuten, der PC muss an sein). Daraus wird ein Vorschlag, erst „Übernehmen“ legt das Rezept in Grocy an.</p>
+      <div id="rezeptergebnis"></div>
+      <p class="hinweis">„Übernehmen“ schreibt je nach Art in den Katalog, in Immich, Radicale, Paperless oder Grocy, genau wie <code>vorschlaege.py ja</code>.</p>
       <ol id="vorschlagliste" class="liste"></ol>
     </section>
 
