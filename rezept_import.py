@@ -45,7 +45,8 @@ def pruefe_adresse(url):
         if not ipaddress.ip_address(info[4][0]).is_global:
             raise ValueError("nur öffentliche Webseiten, keine Adressen im Heimnetz")
 
-def hole_seite(url):
+def hole(url, was="Seite"):
+    """Lädt eine öffentliche Adresse (jede Weiterleitung wird geprüft), höchstens MAX_BYTES."""
     for _ in range(MAX_WEITER + 1):
         pruefe_adresse(url)
         r = requests.get(url, headers=KOPF, timeout=30, allow_redirects=False, stream=True)
@@ -54,16 +55,59 @@ def hole_seite(url):
             r.close()
             continue
         if r.status_code != 200:
-            raise ValueError(f"Seite antwortet mit HTTP {r.status_code}")
+            raise ValueError(f"{was} antwortet mit HTTP {r.status_code}")
         daten = b""
         for stueck in r.iter_content(65536):
             daten += stueck
             if len(daten) > MAX_BYTES:
-                raise ValueError("Seite ist zu groß")
-        # ohne charset im Kopf rät requests ISO-8859-1; Rezeptseiten sind praktisch immer UTF-8
-        enc = r.encoding if "charset" in r.headers.get("Content-Type", "").lower() else "utf-8"
-        return daten.decode(enc, errors="replace")
+                raise ValueError(f"{was} ist zu groß")
+        return daten, r
     raise ValueError("zu viele Weiterleitungen")
+
+def hole_seite(url):
+    daten, r = hole(url)
+    # ohne charset im Kopf rät requests ISO-8859-1; Rezeptseiten sind praktisch immer UTF-8
+    enc = r.encoding if "charset" in r.headers.get("Content-Type", "").lower() else "utf-8"
+    return daten.decode(enc, errors="replace")
+
+# Dateianfang -> Endung; nur echte Bilder werden nach Grocy hochgeladen
+BILDARTEN = ((b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"), (b"GIF8", "gif"))
+
+def hole_bild(url):
+    """Lädt das Rezeptbild; liefert (Bytes, Endung) oder wirft ValueError."""
+    daten, _ = hole(url, "Bild")
+    for anfang, endung in BILDARTEN:
+        if daten.startswith(anfang):
+            return daten, endung
+    if daten[:4] == b"RIFF" and daten[8:12] == b"WEBP":
+        return daten, "webp"
+    raise ValueError("Bild-Adresse liefert kein Bild")
+
+def ld_objekte(seite):
+    for m in re.finditer(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', seite, re.S | re.I):
+        try:
+            yield from objekte(json.loads(m.group(1).strip()))
+        except ValueError:
+            continue
+
+def bild_url(seite, rez, seite_url):
+    """schema.org "image": Text, Liste, ImageObject oder Verweis (@id) auf ein ImageObject im selben
+    Datenblock (so macht es Chefkoch); sonst das Vorschaubild der Seite (og:image). Absolute Adresse."""
+    b = rez.get("image")
+    while isinstance(b, list):
+        b = b[0] if b else None
+    if isinstance(b, dict) and not (b.get("url") or b.get("contentUrl")) and b.get("@id"):
+        b = next((o for o in ld_objekte(seite) if o.get("@id") == b["@id"] and o is not b), b)
+    if isinstance(b, dict):
+        b = b.get("url") or b.get("contentUrl")
+    if not isinstance(b, str) or not b.strip():
+        m = (re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', seite, re.I)
+             or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', seite, re.I))
+        b = html.unescape(m.group(1)) if m else ""
+    if not b.strip():
+        return ""
+    u = urllib.parse.urljoin(seite_url, b.strip())
+    return u if urllib.parse.urlparse(u).scheme in ("http", "https") else ""
 
 # ---------- Rezeptdaten (schema.org) ----------
 def objekte(d):
@@ -80,15 +124,7 @@ def ist_rezept(o):
     return "Recipe" in (t if isinstance(t, list) else [t])
 
 def finde_rezept(seite):
-    for m in re.finditer(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', seite, re.S | re.I):
-        try:
-            d = json.loads(m.group(1).strip())
-        except ValueError:
-            continue
-        for o in objekte(d):
-            if ist_rezept(o):
-                return o
-    return None
+    return next((o for o in ld_objekte(seite) if ist_rezept(o)), None)
 
 def text(s):
     s = re.sub(r"<[^>]+>", " ", html.unescape(str(s or "")))
@@ -299,7 +335,7 @@ def erkenne(url):
 
     return {"url": url, "name": name, "portionen": portionen(rez.get("recipeYield")),
             "dauer_min": dauer(rez.get("totalTime")), "anleitung": schritte(rez.get("recipeInstructions")),
-            "zutaten": zutaten, "modell": MODELL}
+            "bild": bild_url(seite, rez, url), "zutaten": zutaten, "modell": MODELL}
 
 def main():
     ap = argparse.ArgumentParser()

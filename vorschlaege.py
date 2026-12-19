@@ -29,7 +29,8 @@ def beschreibung(art, i):
             notiz = f", {z['notiz']}" if z.get("notiz") else ""
             zeilen.append(f"{z['zeile']}  →  {menge + ' ' if menge else ''}{ziel}{notiz}")
         return (f"Grocy: Rezept „{i['name']}“ anlegen ({len(i['zutaten'])} Zutaten, davon {neu} neue Produkte, "
-                f"{i['portionen']} Portionen)", "\n".join(zeilen) + f"\nQuelle: {i['url']}")
+                f"{i['portionen']} Portionen)", "\n".join(zeilen) + f"\nQuelle: {i['url']}"
+                + (f"\nBild: {i['bild']}" if i.get("bild") else "\nBild: keins auf der Seite"))
     return f"{i.get('von_titel')}  --{i.get('art')}-->  {i.get('zu_titel')}", i.get("begruendung")
 
 def uebernimm_paperless_recht(i):
@@ -177,9 +178,39 @@ def uebernimm_grocy_rezept(i):
             requests.delete(f"{url}/objects/recipes/{rid}", timeout=30)
         rest = f" (schon angelegt: {', '.join(angelegt)})" if angelegt else ""
         return f"{e}{rest}"
-    print(f"      Grocy: Rezept {rid} mit {len(pos_ids)} Zutaten"
+    bild = ""
+    if i.get("bild"):
+        try:
+            grocy_bild(url, rid, i["bild"])
+            bild = ", mit Bild"
+        except (requests.RequestException, ValueError, RuntimeError) as e:
+            bild = f", ohne Bild ({e})"   # Rezept bleibt trotzdem
+    print(f"      Grocy: Rezept {rid} mit {len(pos_ids)} Zutaten{bild}"
           + (f", neu angelegt: {', '.join(angelegt)}" if angelegt else ""))
     return None
+
+def grocy_bild(url, rid, bild_url):
+    """Lädt das Rezeptbild (nur öffentliche Adressen, nur echte Bilder) und hängt es an Rezept rid.
+    Grocy erwartet den Dateinamen Base64-kodiert im Pfad; der Name wird so gewählt, dass darin weder
+    / noch + noch = vorkommen."""
+    import secrets
+    from rezept_import import hole_bild
+    daten, endung = hole_bild(bild_url)
+    while True:
+        stamm = f"rezept{rid}_{secrets.token_hex(4)}"
+        stamm += "x" * (-(len(stamm) + 1 + len(endung)) % 3)   # Länge durch 3 teilbar: kein = am Ende
+        name = f"{stamm}.{endung}"
+        kodiert = base64.b64encode(name.encode()).decode()
+        if "/" not in kodiert and "+" not in kodiert:
+            break
+    r = requests.put(f"{url}/files/recipepictures/{kodiert}", data=daten, timeout=60,
+                     headers={"Content-Type": "application/octet-stream"})
+    if r.status_code not in (200, 204):
+        raise RuntimeError(f"Upload HTTP {r.status_code}: {r.text[:200]}")
+    r = requests.put(f"{url}/objects/recipes/{rid}", json={"picture_file_name": name}, timeout=30)
+    if r.status_code not in (200, 204):
+        requests.delete(f"{url}/files/recipepictures/{kodiert}", timeout=30)
+        raise RuntimeError(f"Bild nicht eingetragen: HTTP {r.status_code}: {r.text[:200]}")
 
 def uebernimm_beziehung(cur, vid, i):
     da = cur.execute("SELECT count(*) FROM eintrag WHERE id IN (%s, %s)", (i["von"], i["zu"])).fetchone()[0]
