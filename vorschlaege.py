@@ -31,7 +31,27 @@ def beschreibung(art, i):
         return (f"Grocy: Rezept „{i['name']}“ anlegen ({len(i['zutaten'])} Zutaten, davon {neu} neue Produkte, "
                 f"{i['portionen']} Portionen)", "\n".join(zeilen) + f"\nQuelle: {i['url']}"
                 + (f"\nBild: {i['bild']}" if i.get("bild") else "\nBild: keins auf der Seite"))
+    if art == "grocy_naehrwert":
+        def z(w):
+            return "?" if w is None else f"{w:.1f}".replace(".", ",").replace(",0", "")
+        werte = " · ".join(f"{k.split(' (')[0]} {z(w)}" for k, w in i["kurz"].items())
+        gewichte = ", ".join(f"1 {e} ≈ {g:g} g" for e, g in i["gramm_je_einheit"].items()) or "nur Gramm-Angaben"
+        return (f"Nährwerte: „{i['produkt']}“ = BLS „{i['bls_name']}“",
+                f"je 100 g: {werte}\nGewichte: {gewichte} ({i['gewicht_begruendung']})\n"
+                f"Begründung: {i['begruendung']}\nQuelle: BLS 4.0, Max Rubner-Institut (CC BY 4.0), Code {i['bls_code']}")
     return f"{i.get('von_titel')}  --{i.get('art')}-->  {i.get('zu_titel')}", i.get("begruendung")
+
+def uebernimm_grocy_naehrwert(cur, vid, i):
+    """Speichert die Zuordnung Grocy-Produkt -> BLS nur im Katalog; Grocy bleibt unverändert."""
+    from psycopg.types.json import Jsonb
+    if not cur.execute("SELECT 1 FROM bls WHERE code = %s", (i["bls_code"],)).fetchone():
+        return f"BLS-Code {i['bls_code']} nicht (mehr) im Katalog"
+    cur.execute("""INSERT INTO grocy_produkt_bls (produkt_id, produkt, bls_code, gramm_je_einheit, vorschlag_id)
+        VALUES (%s, %s, %s, %s, %s) ON CONFLICT (produkt_id) DO UPDATE SET produkt = EXCLUDED.produkt,
+        bls_code = EXCLUDED.bls_code, gramm_je_einheit = EXCLUDED.gramm_je_einheit,
+        vorschlag_id = EXCLUDED.vorschlag_id, uebernommen_am = now()""",
+                (i["produkt_id"], i["produkt"], i["bls_code"], Jsonb(i["gramm_je_einheit"]), vid))
+    return None
 
 def uebernimm_paperless_recht(i):
     """Gibt dem Lese-Benutzer des Katalogs das Ansichtsrecht auf einen Tag, Korrespondenten oder Dokumenttyp.
@@ -319,6 +339,8 @@ def main():
                 fehler = uebernimm_paperless_recht(i)
             elif art == "grocy_rezept":
                 fehler = uebernimm_grocy_rezept(i)
+            elif art == "grocy_naehrwert":
+                fehler = uebernimm_grocy_naehrwert(cur, vid, i)
             else:
                 fehler = f"Art {art} kann noch nicht übernommen werden"
             if fehler:

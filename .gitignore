@@ -11,3 +11,6 @@ __pycache__/
 *.bak
 *.bak[0-9]*
 logs/
+
+# heruntergeladene Datenbestände (BLS)
+daten/

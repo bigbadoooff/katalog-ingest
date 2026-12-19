@@ -163,3 +163,15 @@ Erst „Übernehmen“ schreibt nach Grocy (`GROCY_URL`, Vorgabe `http://192.168
 4. die Zutaten, mit „nur prüfen, ob etwas vorrätig ist“. Grocy rechnet damit keine Mengen gegen den Bestand und braucht keine Umrechnung von g oder EL in die Einkaufseinheit. Der Bestand wird bewusst nicht gepflegt.
 
 Gibt es das Rezept schon, wird nichts geschrieben. Den Essensplan und „Fehlendes auf die Einkaufsliste“ macht Grocy selbst.
+
+## Nährwerte (BLS) für Grocy
+
+Quelle: Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0 – Deutsche
+Nährstoffdatenbank. Karlsruhe. DOI: 10.25826/Data20251217-134202-0. Lizenz CC BY 4.0, Download unter
+https://blsdb.de/ (ZIP nach `daten/bls/` entpacken).
+
+- `bls_import.py` lädt die 7.140 Lebensmittel mit 138 Nährstoffen je 100 g in die Tabellen `bls` und
+  `bls_komponente` (braucht `openpyxl`) und berechnet die Embeddings für die Suche.
+- `bls_zuordnung.py [--trockenlauf] [--nur Name1,Name2]` schlägt je Grocy-Produkt einen BLS-Eintrag und das
+  Gewicht je Einheit vor (Vorschlag `grocy_naehrwert`). Das Modell nennt erst Fachbegriffe, dann wählt es aus
+  der Vorauswahl. „Übernehmen“ speichert die Zuordnung nur im Katalog (`grocy_produkt_bls`).
