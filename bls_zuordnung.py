@@ -16,8 +16,7 @@ from rezept_import import frage, einbetten, GROCY
 
 # feste Gewichte; alle anderen Einheiten schätzt das Modell je Produkt
 FEST = {"g": 1, "kg": 1000, "pfund": 500}
-# Nährstoffe, die der Vorschlag zur Kontrolle zeigt (EuroFIR-Codes aus bls_komponente)
-KURZ = ["ENERCC", "PROT625", "FAT", "CHO", "FIBT", "LACS", "NACL"]
+from vorschlaege import NAEHR_KURZ as KURZ   # Nährstoffe, die der Vorschlag zur Kontrolle zeigt
 
 def grocy(objekt):
     r = requests.get(f"{GROCY}/objects/{objekt}", timeout=30)

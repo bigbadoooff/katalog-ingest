@@ -284,13 +284,68 @@ function vorschlagZeile(v) {
     <div class="auszug">${esc(v.grund || "")}</div>
     <div class="meta">#${v.id} · ${esc(v.art)}${schreibtExtern ? " · schreibt in " + ZIEL[v.art] : ""}
       ${v.von ? ` · <a class="link" data-id="${v.von}">von</a>` : ""}${v.zu ? ` · <a class="link" data-id="${v.zu}">zu</a>` : ""}</div>
+    ${v.naehrwert ? korrekturFeld(v.naehrwert) : ""}
     <div class="knoepfe"><button class="gut" data-aktion="ja">Übernehmen</button><button class="schlecht" data-aktion="nein">Verwerfen</button></div>
     <div class="ergebnis"></div>
   </li>`;
 }
+function korrekturFeld(n) {
+  const gewichte = Object.entries(n.gramm).map(([e, g]) =>
+    `<label>1 ${esc(e)} ≈ <input type="number" min="0.1" max="20000" step="any" data-einheit="${esc(e)}" value="${esc(g)}"> g</label>`).join("");
+  return `<details class="korrektur" data-code="${esc(n.bls_code)}"><summary>Korrigieren</summary>
+    <input type="search" class="bls-suche" placeholder="BLS durchsuchen, z. B. Gouda oder Eierteigwaren roh" maxlength="100">
+    <div class="hinweis bls-hinweis"></div>
+    <ul class="bls-treffer"></ul>
+    ${gewichte ? `<div class="gewichte">${gewichte}</div>` : ""}
+    <button class="korr-speichern">Änderung speichern</button></details>`;
+}
+function korrekturKnoepfe(li) {
+  const k = li.querySelector("details.korrektur");
+  if (!k) return;
+  const feld = k.querySelector(".bls-suche"), liste = k.querySelector(".bls-treffer");
+  let warte;
+  feld.addEventListener("input", () => {
+    clearTimeout(warte);
+    warte = setTimeout(async () => {
+      const q = feld.value.trim();
+      if (q.length < 2) { liste.innerHTML = ""; return; }
+      const d = await holen(`/api/bls?q=${encodeURIComponent(q)}`).catch((e) => ({ treffer: [], hinweis: e.message }));
+      if (feld.value.trim() !== q) return;   // inzwischen weitergetippt
+      k.querySelector(".bls-hinweis").textContent = d.hinweis || (d.treffer.length ? "" : "Keine Treffer.");
+      liste.innerHTML = d.treffer.map((t) => `<li data-code="${esc(t.code)}" class="${t.code === k.dataset.code ? "gewaehlt" : ""}">
+        ${esc(t.name)} <span class="hinweis">${t.kcal ?? "?"} kcal, Laktose ${t.laktose ?? "?"} g je 100 g · ${esc(t.code)}</span></li>`).join("");
+    }, 300);
+  });
+  liste.addEventListener("click", (ev) => {
+    const t = ev.target.closest("li[data-code]");
+    if (!t) return;
+    k.dataset.code = t.dataset.code;
+    liste.querySelectorAll("li").forEach((x) => x.classList.toggle("gewaehlt", x === t));
+  });
+  k.querySelector(".korr-speichern").addEventListener("click", async () => {
+    const gramm = {};
+    k.querySelectorAll("input[data-einheit]").forEach((i) => (gramm[i.dataset.einheit] = i.value));
+    const erg = li.querySelector(".ergebnis");
+    erg.textContent = "speichert …";
+    try {
+      const d = await senden(`/api/vorschlag/${li.dataset.vid}/bls`, { code: k.dataset.code, gramm });
+      erg.innerHTML = `<span class="${d.ok ? "" : "fehler"}">${esc(d.ausgabe)}</span>`;
+      if (d.ok && li.closest("#vorschlagliste")) {
+        const v = (await holen("/api/vorschlaege")).vorschlaege.find((x) => String(x.id) === li.dataset.vid);
+        if (v) {
+          li.querySelector(".titel").textContent = v.kopf;
+          li.querySelector(".auszug").textContent = v.grund || "";
+        }
+      }
+    } catch (err) {
+      erg.innerHTML = `<span class="fehler">${esc(err.message)}</span>`;
+    }
+  });
+}
 function vorschlagKnoepfe(wurzel) {
   wurzel.querySelectorAll("li.vorschlag").forEach((li) => {
     li.querySelectorAll("a.link[data-id]").forEach((a) => a.addEventListener("click", () => oeffne(Number(a.dataset.id))));
+    korrekturKnoepfe(li);
     li.querySelectorAll("button[data-aktion]").forEach((b) => b.addEventListener("click", async () => {
       const ja = b.dataset.aktion === "ja";
       const frage = ja

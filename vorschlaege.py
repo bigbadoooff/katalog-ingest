@@ -3,7 +3,43 @@ import os, io, sys, base64, requests, psycopg
 HILFE = """Aufruf:
   python vorschlaege.py              offene Vorschläge anzeigen
   python vorschlaege.py ja 3 5       Vorschläge 3 und 5 übernehmen
-  python vorschlaege.py nein 4       Vorschlag 4 verwerfen (kommt nicht wieder)"""
+  python vorschlaege.py nein 4       Vorschlag 4 verwerfen (kommt nicht wieder)
+  python vorschlaege.py bls 7 M402500 Stück=250
+                                     Nährwert-Vorschlag 7 korrigieren: anderer BLS-Eintrag, Gewichte je
+                                     Einheit (bleibt offen, danach übernehmen)"""
+
+# Nährstoffe, die ein Nährwert-Vorschlag zur Kontrolle zeigt (EuroFIR-Codes aus bls_komponente)
+NAEHR_KURZ = ["ENERCC", "PROT625", "FAT", "CHO", "FIBT", "LACS", "NACL"]
+
+def korrigiere_naehrwert(cur, vid, code, gewichte):
+    """Ändert einen offenen Vorschlag grocy_naehrwert: BLS-Eintrag und/oder Gramm je Einheit.
+    Geändert wird nur der Vorschlag im Katalog; übernommen wird er erst mit "ja"."""
+    from psycopg.types.json import Jsonb
+    row = cur.execute("SELECT inhalt FROM vorschlag WHERE id = %s AND art = 'grocy_naehrwert' AND status = 'offen'",
+                      (vid,)).fetchone()
+    if not row:
+        return f"[{vid}] kein offener Nährwert-Vorschlag"
+    i = row[0]
+    if code != i["bls_code"]:
+        b = cur.execute("SELECT name, werte FROM bls WHERE code = %s", (code,)).fetchone()
+        if not b:
+            return f"[{vid}] BLS-Code {code} unbekannt"
+        namen = dict(cur.execute("SELECT code, name FROM bls_komponente WHERE code = ANY(%s)", (NAEHR_KURZ,)).fetchall())
+        i["begruendung"] = f"von Hand gewählt (Modell hatte „{i['bls_name']}“)"
+        i["bls_code"], i["bls_name"] = code, b[0]
+        i["kurz"] = {namen.get(c, c): b[1].get(c) for c in NAEHR_KURZ}
+    for e, g in gewichte.items():
+        if e not in i["gramm_je_einheit"]:
+            return f"[{vid}] Einheit {e} gehört nicht zu diesem Produkt"
+        if not 0 < g <= 20000:
+            return f"[{vid}] Gewicht für {e} muss zwischen 0 und 20000 g liegen"
+        if i["gramm_je_einheit"][e] != g:
+            i["gramm_je_einheit"][e] = g
+            i["gewicht_begruendung"] = "von Hand angepasst"
+    cur.execute("UPDATE vorschlag SET inhalt = %s WHERE id = %s", (Jsonb(i), vid))
+    print(f"[{vid}] geändert: „{i['produkt']}“ = BLS „{i['bls_name']}“, "
+          + (", ".join(f"1 {e} ≈ {g:g} g" for e, g in i["gramm_je_einheit"].items()) or "nur Gramm"))
+    return None
 
 def beschreibung(art, i):
     if art == "geburtstag_immich":
@@ -310,6 +346,23 @@ def main():
                 kopf, grund = beschreibung(art, i)
                 print(f"[{vid}] {kopf}\n      {grund}")
             print(f"\n{len(rows)} offene Vorschläge\n\n{HILFE}")
+            return
+
+        if sys.argv[1] == "bls":
+            import re
+            if len(sys.argv) < 4 or not sys.argv[2].isdigit() or not re.fullmatch(r"[A-Z][0-9]{6}", sys.argv[3]):
+                sys.exit(HILFE)
+            gewichte = {}
+            for a in sys.argv[4:]:
+                e, _, g = a.rpartition("=")
+                try:
+                    gewichte[e] = round(float(g.replace(",", ".")), 1)
+                except ValueError:
+                    sys.exit(f"Gewicht nicht lesbar: {a}")
+            fehler = korrigiere_naehrwert(cur, int(sys.argv[2]), sys.argv[3], gewichte)
+            if fehler:
+                print(fehler)
+                sys.exit(1)
             return
 
         aktion, ids = sys.argv[1], [int(x) for x in sys.argv[2:]]

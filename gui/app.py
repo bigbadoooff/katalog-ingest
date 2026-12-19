@@ -212,8 +212,55 @@ def vorschlag_json(vid, art, inhalt):
         kopf, grund = beschreibung(art, inhalt)
     except Exception:
         kopf, grund = art, json.dumps(inhalt, ensure_ascii=False)[:300]
-    return dict(id=vid, art=art, kopf=kopf, grund=grund,
-                von=inhalt.get("von") or inhalt.get("eintrag_id"), zu=inhalt.get("zu"))
+    v = dict(id=vid, art=art, kopf=kopf, grund=grund,
+             von=inhalt.get("von") or inhalt.get("eintrag_id"), zu=inhalt.get("zu"))
+    if art == "grocy_naehrwert":   # für das Korrekturfeld
+        v["naehrwert"] = dict(produkt=inhalt.get("produkt"), bls_code=inhalt.get("bls_code"),
+                              gramm=inhalt.get("gramm_je_einheit") or {})
+    return v
+
+@app.get("/api/bls")
+def bls_suche():
+    """BLS-Einträge zum Korrigieren eines Nährwert-Vorschlags: alle Wörter im Namen, rohe und kurze
+    Namen zuerst; findet das nichts, die ähnlichsten nach Bedeutung (braucht Ollama)."""
+    q = (request.args.get("q") or "").strip()[:100]
+    woerter = [w for w in re.split(r"[\s,]+", q) if w][:5]
+    if not woerter:
+        return jsonify(treffer=[])
+    bed = " AND ".join(["name ILIKE %s"] * len(woerter))
+    with db() as c:
+        rows = c.execute(f"""SELECT code, name, werte->>'ENERCC', werte->>'LACS' FROM bls WHERE {bed}
+            ORDER BY (name ILIKE %s) DESC, (name ILIKE '%%roh%%') DESC, left(code, 1) IN ('X', 'Y'), length(name)
+            LIMIT 30""", [f"%{w}%" for w in woerter] + [woerter[0] + "%"]).fetchall()
+        hinweis = ""
+        if len(rows) < 5:
+            vek = einbetten(q)
+            if vek:
+                da = {r[0] for r in rows}
+                rows += [r for r in c.execute("""SELECT code, name, werte->>'ENERCC', werte->>'LACS' FROM bls
+                    WHERE embedding IS NOT NULL ORDER BY embedding <=> %s::vector LIMIT 15""", (vek,)).fetchall()
+                         if r[0] not in da]
+            else:
+                hinweis = "Ollama nicht erreichbar: nur Namenssuche"
+    return jsonify(treffer=[dict(code=k, name=n, kcal=kc and round(float(kc)), laktose=la and float(la))
+                            for k, n, kc, la in rows], hinweis=hinweis)
+
+@app.post("/api/vorschlag/<int:vid>/bls")
+def vorschlag_bls(vid):
+    """Nährwert-Vorschlag korrigieren (BLS-Eintrag, Gramm je Einheit); schreibt vorschlaege.py."""
+    schreibschutz()
+    d = request.get_json(silent=True) or {}
+    code = str(d.get("code") or "")
+    if not re.fullmatch(r"[A-Z][0-9]{6}", code):
+        return jsonify(ok=False, ausgabe="Kein gültiger BLS-Code.")
+    argumente = []
+    for e, g in (d.get("gramm") or {}).items():
+        try:
+            argumente.append(f"{str(e)[:30]}={float(g)}")
+        except (TypeError, ValueError):
+            return jsonify(ok=False, ausgabe=f"Gewicht für {e} ist keine Zahl.")
+    code_r, aus, fehler = skript("vorschlaege.py", "bls", str(vid), code, *argumente)
+    return jsonify(ok=code_r == 0, ausgabe=(aus + fehler).strip())
 
 @app.get("/api/vorschlaege")
 def vorschlaege():
