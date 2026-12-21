@@ -17,17 +17,36 @@ body {
   background: var(--bg); color: var(--text); display: flex; flex-direction: column;
 }
 header {
-  display: flex; align-items: center; gap: 1.5rem; padding: .55rem 1rem;
+  display: flex; align-items: flex-end; gap: .5rem 1.5rem; padding: .4rem 1rem 0; flex-wrap: wrap;
   border-bottom: 1px solid var(--rand); background: var(--flaeche);
 }
+header h1 { align-self: center; padding-bottom: .4rem; }
+header .kopfzahlen { margin-left: auto; align-self: center; padding-bottom: .4rem; }
 h1 { font-size: 1.05rem; margin: 0; letter-spacing: .02em; }
 .kopfzahlen { display: flex; gap: 1rem; flex-wrap: wrap; color: var(--leise); font-size: .85rem; }
 .kopfzahlen b { color: var(--text); font-variant-numeric: tabular-nums; }
-main { flex: 1; display: grid; grid-template-columns: 360px 1fr 420px; min-height: 0; }
-aside, #mitte { min-height: 0; }
-#links { border-right: 1px solid var(--rand); background: var(--flaeche); display: flex; flex-direction: column; }
-#rechts { border-left: 1px solid var(--rand); background: var(--flaeche); overflow: auto; }
-#mitte { position: relative; display: flex; flex-direction: column; }
+/* Aufbau: links Reiterinhalt (oder die Karte), rechts das Detail. Reiter ohne Liste nutzen die volle
+   Breite, das Detail kommt dort als Seitenleiste von rechts. */
+main { flex: 1; display: grid; grid-template-columns: minmax(380px, 2fr) minmax(420px, 3fr); min-height: 0; }
+#links, #mitte, #rechts { min-height: 0; grid-row: 1; }
+#links { grid-column: 1; background: var(--flaeche); border-right: 1px solid var(--rand); display: flex; flex-direction: column; }
+#mitte { grid-column: 1; position: relative; display: none; flex-direction: column; border-right: 1px solid var(--rand); }
+#rechts { grid-column: 2; background: var(--flaeche); overflow: auto; position: relative; }
+body.karte #links { display: none; }
+body.karte #mitte { display: flex; }
+#schliessen { display: none; position: sticky; top: .5rem; float: right; margin: .5rem .5rem 0 0; z-index: 2;
+  font-size: 1.2rem; line-height: 1; padding: .2rem .55rem; }
+
+body.breit main { grid-template-columns: 1fr; }
+body.breit #rechts, body.schmal #rechts {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 94vw); z-index: 20;
+  border-left: 1px solid var(--rand); box-shadow: -6px 0 24px rgba(20, 30, 50, .18);
+  transform: translateX(105%); transition: transform .18s ease-out;
+}
+body.breit.detail-offen #rechts, body.schmal.detail-offen #rechts { transform: none; }
+body.breit #schliessen, body.schmal #schliessen { display: block; }
+body.breit .reiterseite > * { max-width: 1500px; margin-left: auto; margin-right: auto; }
+body.breit #links { border-right: 0; }
 #graph { flex: 1; min-height: 0; }
 #graphleiste {
   display: flex; justify-content: space-between; align-items: center; gap: .5rem;
@@ -41,7 +60,7 @@ aside, #mitte { min-height: 0; }
 }
 .punkt { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; vertical-align: -1px; margin-right: .25rem; }
 
-.reiter { display: flex; flex-wrap: wrap; gap: .15rem; padding: .5rem .5rem 0; border-bottom: 1px solid var(--rand); }
+.reiter { display: flex; flex-wrap: wrap; gap: .15rem; }
 .reiter button {
   border: 0; background: none; color: var(--leise); padding: .45rem .6rem; border-radius: 6px 6px 0 0;
   font: inherit; cursor: pointer; border-bottom: 2px solid transparent;
@@ -52,7 +71,7 @@ aside, #mitte { min-height: 0; }
   display: inline-block; min-width: 1.3rem; padding: 0 .3rem; border-radius: 99px; font-size: .75rem;
   background: var(--akzent); color: #fff; text-align: center;
 }
-.reiterseite { display: none; flex: 1; overflow: auto; padding: .75rem; }
+.reiterseite { display: none; flex: 1; overflow: auto; padding: .75rem 1rem; }
 .reiterseite.aktiv { display: block; }
 .zeile { display: flex; gap: .4rem; align-items: center; margin-bottom: .5rem; }
 .blaettern { justify-content: space-between; margin-top: .5rem; }
@@ -114,6 +133,12 @@ details summary { cursor: pointer; color: var(--akzent); }
 }
 .text { font-family: inherit; font-size: .85rem; max-height: 60vh; overflow: auto; }
 .vorschlag { cursor: default !important; }
+/* Vorschläge als Karten, auf breiten Bildschirmen nebeneinander */
+#vorschlagliste { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: .75rem; align-items: start; }
+#vorschlagliste li.vorschlag { background: var(--flaeche); border: 1px solid var(--rand); box-shadow: var(--schatten); padding: .7rem .8rem; }
+#vorschlagliste li.vorschlag:hover { background: var(--flaeche); }
+#rezeptform, #rezeptergebnis { max-width: 900px; }
+.karte-an { margin-top: .6rem; }
 .vorschlag .knoepfe { display: flex; gap: .4rem; margin-top: .4rem; }
 .vorschlag .ergebnis { font-size: .8rem; margin-top: .3rem; }
 .antworttext { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--rand); border-radius: 8px; padding: .7rem; margin: .6rem 0; }
@@ -125,9 +150,8 @@ table.zahlen th, table.zahlen td { padding: .3rem .4rem; border-bottom: 1px soli
 table.zahlen td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .fehler { color: var(--schlecht); }
 
-@media (max-width: 1100px) {
-  main { grid-template-columns: 320px 1fr; }
-  #rechts { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--rand); max-height: 45vh; }
+@media (max-width: 900px) {
+  #vorschlagliste { grid-template-columns: 1fr; }
 }
 
 /* Läufe */
@@ -147,3 +171,13 @@ ul.bls-treffer li:hover { background: rgba(59, 111, 212, .12); }
 ul.bls-treffer li.gewaehlt { background: rgba(46, 158, 107, .25); font-weight: 600; }
 details.korrektur .gewichte { display: flex; flex-wrap: wrap; gap: .4em 1.2em; margin: .4em 0; }
 details.korrektur .gewichte input { width: 6em; }
+
+body.schmal main { grid-template-columns: 1fr; }
+body.schmal #links { border-right: 0; }
+
+/* Filter nach Vorschlagsart */
+.filter { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem auto .8rem; }
+.filter button { border-radius: 99px; padding: .25rem .7rem; }
+.filter button.aktiv { background: var(--akzent-hell); border-color: var(--akzent); color: var(--akzent); font-weight: 600; }
+.filter .zahl { background: var(--leise); }
+.filter button.aktiv .zahl { background: var(--akzent); }

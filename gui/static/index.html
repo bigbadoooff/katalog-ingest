@@ -11,11 +11,7 @@
 <body>
 <header>
   <h1>Katalog</h1>
-  <div id="kopfzahlen" class="kopfzahlen"></div>
-</header>
-<main>
-  <aside id="links">
-    <nav class="reiter" role="tablist">
+  <nav class="reiter" role="tablist">
       <button data-reiter="suche" class="aktiv">Suche</button>
       <button data-reiter="liste">Durchblättern</button>
       <button data-reiter="frage">Frage</button>
@@ -23,7 +19,11 @@
       <button data-reiter="fristen">Fristen</button>
       <button data-reiter="laeufe">Läufe</button>
       <button data-reiter="uebersicht">Übersicht</button>
-    </nav>
+  </nav>
+  <div id="kopfzahlen" class="kopfzahlen"></div>
+</header>
+<main>
+  <section id="links">
 
     <section id="r-suche" class="reiterseite aktiv">
       <form id="suchform" class="zeile">
@@ -61,6 +61,7 @@
       <p class="hinweis">Das lokale Modell ordnet die Zutaten deinen Grocy-Produkten zu (ein bis zwei Minuten, der PC muss an sein). Daraus wird ein Vorschlag, erst „Übernehmen“ legt das Rezept in Grocy an.</p>
       <div id="rezeptergebnis"></div>
       <p class="hinweis">„Übernehmen“ schreibt je nach Art in den Katalog, in Immich, Radicale, Paperless oder Grocy, genau wie <code>vorschlaege.py ja</code>.</p>
+      <div id="vorschlagfilter" class="filter"></div>
       <ol id="vorschlagliste" class="liste"></ol>
     </section>
 
@@ -82,19 +83,21 @@
     <section id="r-uebersicht" class="reiterseite">
       <div id="uebersicht"></div>
     </section>
-  </aside>
+  </section>
 
   <section id="mitte">
     <div id="graph"></div>
     <div id="graphleiste">
-      <span id="graphinfo">Eintrag wählen: Klick öffnet, Doppelklick blendet die Nachbarn ein.</span>
+      <button id="karteaus" type="button">← Zurück</button>
+      <span id="graphinfo">Klick öffnet, Doppelklick blendet die Nachbarn ein.</span>
       <button id="neuordnen" type="button">Neu anordnen</button>
     </div>
     <div id="legende"></div>
   </section>
 
   <aside id="rechts">
-    <div id="detail" class="leer">Noch nichts gewählt.</div>
+    <button id="schliessen" type="button" title="Schließen (Esc)">×</button>
+    <div id="detail" class="leer">Eintrag aus der Liste wählen.</div>
   </aside>
 </main>
 </body>

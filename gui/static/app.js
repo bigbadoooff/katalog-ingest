@@ -37,7 +37,12 @@ const senden = (url, koerper) => holen(url, {
 
 /* ---------- Reiter ---------- */
 const geladen = {};
+// Reiter ohne Ergebnisliste nutzen die volle Breite; ein Eintrag öffnet sich dort als Seitenleiste
+const BREIT = new Set(["vorschlaege", "fristen", "laeufe", "uebersicht"]);
 function reiter(name) {
+  karte(false);
+  document.body.classList.toggle("breit", BREIT.has(name));
+  detailZu();
   document.querySelectorAll(".reiter button").forEach((b) => b.classList.toggle("aktiv", b.dataset.reiter === name));
   document.querySelectorAll(".reiterseite").forEach((s) => s.classList.toggle("aktiv", s.id === "r-" + name));
   if (name === "liste" && !geladen.liste) ladeListe();
@@ -48,7 +53,10 @@ function reiter(name) {
   if (name === "suche") $("#q").focus();
   geladen[name] = true;
 }
-document.querySelectorAll(".reiter button").forEach((b) => b.addEventListener("click", () => reiter(b.dataset.reiter)));
+document.querySelectorAll(".reiter button").forEach((b) => b.addEventListener("click", () => {
+  reiter(b.dataset.reiter);
+  history.replaceState(null, "", "#" + b.dataset.reiter);   // Reiter als Lesezeichen
+}));
 
 function typAuswahl(sel) {
   sel.innerHTML = `<option value="">alle Typen</option>` +
@@ -192,15 +200,38 @@ cy.on("tap", "node", (ev) => oeffne(ev.target.data("eid"), false));
 cy.on("dbltap", "node", (ev) => erweitere(ev.target.data("eid")));
 $("#neuordnen").addEventListener("click", () => anordnen(cy.$(".mitte").id()));
 
+/* Karte nur auf Wunsch: ersetzt den Reiterinhalt, wird erst dann berechnet */
+function karte(an) {
+  const war = document.body.classList.contains("karte");
+  document.body.classList.toggle("karte", an);
+  if (an && aktuell !== null) {
+    cy.resize();
+    zeigeGraph(aktuell).catch((err) => ($("#graphinfo").textContent = `Karte nicht ladbar: ${err.message}`));
+  }
+  if (!an && war) cy.elements().remove();
+}
+$("#karteaus").addEventListener("click", () => karte(false));
+
+/* Detail als Seitenleiste (volle Breite oder schmaler Bildschirm) */
+function detailZu() { document.body.classList.remove("detail-offen"); }
+$("#schliessen").addEventListener("click", detailZu);
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") detailZu(); });
+const schmal = window.matchMedia("(max-width: 900px)");
+const schmalSetzen = () => document.body.classList.toggle("schmal", schmal.matches);
+schmal.addEventListener("change", schmalSetzen);
+schmalSetzen();
+
 /* ---------- Detail ---------- */
 let aktuell = null;
 async function oeffne(id, graphNeu = true) {
   aktuell = id;
   markiereGewaehlt(id);
+  document.body.classList.add("detail-offen");
   $("#detail").className = "";
   $("#detail").innerHTML = `<p class="hinweis laeuft">Lade</p>`;
+  const mitKarte = graphNeu && document.body.classList.contains("karte");
   try {
-    const [e] = await Promise.all([holen(`/api/eintrag/${id}`), graphNeu ? zeigeGraph(id) : null]);
+    const [e] = await Promise.all([holen(`/api/eintrag/${id}`), mitKarte ? zeigeGraph(id) : null]);
     if (aktuell !== id) return;
     zeigeDetail(e);
     if (!graphNeu) { cy.$(":selected").unselect(); cy.getElementById(String(id)).select(); }
@@ -232,7 +263,8 @@ function zeigeDetail(e) {
   let h = `<div class="meta">${badge(e.typ)}<span>${esc(quelle)}</span>${e.datum ? `<span>${esc(e.datum)}</span>` : ""}
     ${e.status !== "fertig" ? `<span>Status: ${esc(e.status)}</span>` : ""}</div>
     <h2>${esc(e.titel || "(ohne Titel)")}</h2>
-    ${link ? `<a class="oeffnen" href="${esc(link)}" target="_blank" rel="noopener noreferrer">In ${esc(quelle)} öffnen ↗</a>` : ""}`;
+    ${link ? `<a class="oeffnen" href="${esc(link)}" target="_blank" rel="noopener noreferrer">In ${esc(quelle)} öffnen ↗</a>` : ""}
+    ${e.beziehungen.length ? `<div><button class="karte-an" type="button">Karte der Beziehungen</button></div>` : ""}`;
 
   if (e.zusammenfassung) h += `<h3>Zusammenfassung</h3><p>${esc(e.zusammenfassung)}</p>`;
 
@@ -272,6 +304,8 @@ function zeigeDetail(e) {
   $("#detail").innerHTML = h;
   $("#detail").querySelectorAll("a.link[data-id]").forEach((a) => a.addEventListener("click", () => oeffne(Number(a.dataset.id))));
   vorschlagKnoepfe($("#detail"));
+  const k = $("#detail .karte-an");
+  if (k) k.addEventListener("click", () => karte(true));
 }
 
 /* ---------- Vorschläge ---------- */
@@ -367,10 +401,26 @@ function vorschlagKnoepfe(wurzel) {
     }));
   });
 }
+const ARTNAME = { paperless_tags: "Paperless-Tags", paperless_recht: "Paperless-Rechte", grocy_naehrwert: "Nährwerte",
+  grocy_rezept: "Rezepte", beziehung: "Beziehungen", geburtstag_immich: "Geburtstage", foto_kontakt: "Kontaktfotos" };
+let vorschlagArt = "";
 async function ladeVorschlaege() {
   const d = await holen("/api/vorschlaege");
-  $("#vorschlagliste").innerHTML = d.vorschlaege.length
-    ? d.vorschlaege.map(vorschlagZeile).join("") : `<p class="hinweis">Keine offenen Vorschläge.</p>`;
+  const zahl = {};
+  d.vorschlaege.forEach((v) => (zahl[v.art] = (zahl[v.art] || 0) + 1));
+  if (vorschlagArt && !zahl[vorschlagArt]) vorschlagArt = "";
+  const knopf = (art, text, n) =>
+    `<button type="button" data-art="${esc(art)}" class="${art === vorschlagArt ? "aktiv" : ""}">${esc(text)} <span class="zahl">${n}</span></button>`;
+  $("#vorschlagfilter").innerHTML = Object.keys(zahl).length > 1
+    ? knopf("", "Alle", d.vorschlaege.length) + Object.entries(zahl).sort((x, y) => y[1] - x[1])
+        .map(([a, n]) => knopf(a, ARTNAME[a] || a, n)).join("") : "";
+  $("#vorschlagfilter").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    vorschlagArt = b.dataset.art;
+    ladeVorschlaege();
+  }));
+  const liste = d.vorschlaege.filter((v) => !vorschlagArt || v.art === vorschlagArt);
+  $("#vorschlagliste").innerHTML = liste.length
+    ? liste.map(vorschlagZeile).join("") : `<p class="hinweis">Keine offenen Vorschläge.</p>`;
   vorschlagKnoepfe($("#vorschlagliste"));
 }
 
@@ -559,3 +609,9 @@ async function ladeZahlen() {
 
 ladeZahlen();
 $("#q").focus();
+
+/* Reiter aus der Adresse (#vorschlaege …), erst wenn alles definiert ist */
+{
+  const start = location.hash.slice(1);
+  if (start && document.querySelector(`.reiter button[data-reiter="${CSS.escape(start)}"]`)) reiter(start);
+}
